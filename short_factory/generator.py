@@ -255,8 +255,9 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
             spec=ambience_spec(
                 ambience=ambience, tone_level=tone_level, binaural_hz=binaural_hz,
                 duration=duration, frequency=float(frequency),
-                fade_in=1.2 if not spec.is_longform else 5.0,
-                fade_out=2.5 if not spec.is_longform else 8.0,
+                # fades scale with the film so a short preview is not half silence
+                fade_in=min(5.0, max(1.2, duration * 0.06)),
+                fade_out=min(8.0, max(2.0, duration * 0.08)),
             ),
         )
 
