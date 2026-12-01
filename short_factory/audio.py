@@ -46,7 +46,7 @@ AMBIENCE_PRESETS: dict[str, tuple[str, ...]] = {
 DEFAULT_AMBIENCE = "Ocean waves (deep sleep)"
 
 # Per-layer peak gains, tuned so the bed lands near -19 dBFS RMS before mastering.
-_LAYER_GAIN = {"waves": 0.145, "rain": 0.095, "water": 0.065, "air": 0.028, "pad": 0.048}
+_LAYER_GAIN = {"waves": 0.118, "rain": 0.095, "water": 0.065, "air": 0.025, "pad": 0.042}
 
 
 @dataclass(frozen=True)
@@ -114,12 +114,12 @@ def _noise_psd(freqs: np.ndarray, kind: str) -> np.ndarray:
         # Warm rain behind a window: roll off harsh hiss above ~4.5 kHz
         shape = pink * (f / (f + 180.0)) / (1.0 + (f / 4500.0) ** 2.2)
     elif kind == "waves_deep":
-        # Deep ocean body: warm low-mid swell without harshness
-        brown = 1.0 / (f ** 1.15)
-        shape = brown * (f / (f + 35.0)) / (1.0 + (f / 650.0) ** 2.2)
+        # Gentle coastal swell: cut heavy storm rumble below ~110 Hz
+        brown = 1.0 / (f ** 0.95)
+        shape = brown * (f / (f + 110.0)) / (1.0 + (f / 750.0) ** 2.0)
     elif kind == "waves_wash":
-        # Soft breaking surf foam: gentle mid-band, strictly rolled off above 2.2 kHz
-        shape = (1.0 / (f ** 0.85)) * (f / (f + 160.0)) / (1.0 + (f / 2200.0) ** 2.8)
+        # Soft lapping shore water: light, airy, strictly rolled off above 2.0 kHz
+        shape = (1.0 / (f ** 0.78)) * (f / (f + 220.0)) / (1.0 + (f / 2000.0) ** 2.8)
     elif kind == "water":
         # brown-ish: the low end is what makes water feel warm rather than hissy
         brown = 1.0 / (f ** 1.05)
@@ -163,24 +163,23 @@ def _bed_block(t: np.ndarray, spec: AmbienceSpec, rng: np.random.Generator):
         wa = _shaped_noise(n, sr, rng, "waves_wash")
         wb = _shaped_noise(n, sr, rng, "waves_wash")
 
-        # Natural wave cycle (~8.5s primary + ~14.5s slow tide modulation)
-        # Asymmetric surf envelope: builds gently, crests, and recedes softly
-        cycle_l = 0.5 - 0.5 * np.cos(TWO_PI * t / 8.5 + 0.3)
-        cycle_r = 0.5 - 0.5 * np.cos(TWO_PI * (t - 0.35) / 8.5 + 0.3)
-        tide = 0.78 + 0.22 * np.sin(TWO_PI * t / 14.5 + 1.1)
+        # Gentle lapping shore cycle (~5.2s soft wave + ~13s slow tide)
+        cycle_l = 0.5 - 0.5 * np.cos(TWO_PI * t / 5.2 + 0.3)
+        cycle_r = 0.5 - 0.5 * np.cos(TWO_PI * (t - 0.25) / 5.2 + 0.3)
+        tide = 0.82 + 0.18 * np.sin(TWO_PI * t / 13.0 + 1.1)
 
-        deep_env_l = (0.45 + 0.55 * (cycle_l ** 1.3)) * tide
-        deep_env_r = (0.45 + 0.55 * (cycle_r ** 1.3)) * tide
-        wash_env_l = (0.12 + 0.88 * (cycle_l ** 2.6)) * tide
-        wash_env_r = (0.12 + 0.88 * (cycle_r ** 2.6)) * tide
+        deep_env_l = (0.38 + 0.62 * (cycle_l ** 1.4)) * tide
+        deep_env_r = (0.38 + 0.62 * (cycle_r ** 1.4)) * tide
+        wash_env_l = (0.15 + 0.85 * (cycle_l ** 2.2)) * tide
+        wash_env_r = (0.15 + 0.85 * (cycle_r ** 2.2)) * tide
 
         deep_l = 0.82 * da + 0.32 * db
         deep_r = 0.32 * da + 0.82 * db
         wash_l = 0.86 * wa + 0.28 * wb
         wash_r = 0.28 * wa + 0.86 * wb
 
-        left += _LAYER_GAIN["waves"] * (0.72 * deep_l * deep_env_l + 0.42 * wash_l * wash_env_l)
-        right += _LAYER_GAIN["waves"] * (0.72 * deep_r * deep_env_r + 0.42 * wash_r * wash_env_r)
+        left += _LAYER_GAIN["waves"] * (0.50 * deep_l * deep_env_l + 0.62 * wash_l * wash_env_l)
+        right += _LAYER_GAIN["waves"] * (0.50 * deep_r * deep_env_r + 0.62 * wash_r * wash_env_r)
 
     if "rain" in layers:
         a = _shaped_noise(n, sr, rng, "rain")
@@ -241,7 +240,7 @@ def _tone_block(t: np.ndarray, spec: AmbienceSpec):
     if level <= 0.0:
         zeros = np.zeros(t.size, dtype=np.float32)
         return zeros, zeros.copy()
-    amp = 0.032 * level
+    amp = 0.018 * level
     half = spec.binaural_hz / 2.0
     tremble = 0.94 + 0.06 * np.sin(TWO_PI * t / 19.0 + 0.8)
     left = amp * np.sin(TWO_PI * (f - half) * t) * tremble
