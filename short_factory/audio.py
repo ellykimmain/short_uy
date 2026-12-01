@@ -53,7 +53,7 @@ _LAYER_GAIN = {"waves": 0.118, "rain": 0.095, "water": 0.065, "air": 0.025, "pad
 class AmbienceSpec:
     frequency: float = 888.0
     layers: tuple[str, ...] = AMBIENCE_PRESETS[DEFAULT_AMBIENCE]
-    tone_level: float = 0.18          # 0.0 = no tone, 1.0 = subtle audible carrier
+    tone_level: float = 0.06          # 0.0 = no tone, 1.0 = subtle audible carrier
     binaural_hz: float = 6.0          # L/R offset; 4-8 Hz suits rest and sleep
     fade_in: float = 4.0
     fade_out: float = 6.0
@@ -69,7 +69,7 @@ class AmbienceSpec:
 
 def ambience_spec(
     ambience: str | None = None,
-    tone_level: float = 0.18,
+    tone_level: float = 0.06,
     binaural_hz: float | None = None,
     duration: float | None = None,
     frequency: float = 888.0,
