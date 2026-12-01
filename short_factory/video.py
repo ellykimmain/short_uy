@@ -87,7 +87,7 @@ def render_short(
 def _segment(
     ffmpeg_bin: str,
     clip: Path,
-    audio: Path,
+    audio: Path | None,
     output: Path,
     start: float,
     length: float,
@@ -103,22 +103,27 @@ def _segment(
     command = [
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
         "-stream_loop", "-1", "-i", str(clip),
-        "-ss", f"{max(0.0, start):.3f}", "-t", f"{length:.3f}", "-i", str(audio),
-        "-map", "0:v:0", "-map", "1:a:0",
-        "-t", f"{length:.3f}",
     ]
+    if audio is not None:
+        command += ["-ss", f"{max(0.0, start):.3f}", "-t", f"{length:.3f}", "-i", str(audio)]
+    command += ["-map", "0:v:0", "-t", f"{length:.3f}"]
+    if audio is not None:
+        command += ["-map", "1:a:0"]
     if caption_file and Path(caption_file).exists():
         command += ["-vf", ass_filter(caption_file, fonts_dir)]
     if copy_video:
         command += ["-c:v", "copy"]
     else:
         command += [*_video_encode_args(crf, preset, fps), "-r", str(fps)]
-    if loudnorm is not None:
-        command += ["-af", _loudnorm_filter(loudnorm)]
-    command += [
-        "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
-        "-movflags", "+faststart", "-f", "mp4", str(output),
-    ]
+    if audio is None:
+        command += ["-an"]
+    else:
+        if loudnorm is not None:
+            command += ["-af", _loudnorm_filter(loudnorm)]
+        command += [
+            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+        ]
+    command += ["-movflags", "+faststart", "-f", "mp4", str(output)]
     _run(command)
     return output
 
@@ -156,6 +161,11 @@ def render_longform(
 
     ``cues`` is a list of ``(start, length, caption_file)``. Only those spans are
     re-encoded; the rest is stream-copied, so a 60 minute render stays practical.
+
+    Segments are assembled **video only** and the original bed is muxed once at
+    the end with a single AAC encode. Encoding audio per segment and joining with
+    ``-c copy`` put an AAC frame / priming boundary at every caption seam, which
+    was audible as a small dip; one continuous encode cannot have one.
     """
     ffmpeg = resolve_ffmpeg(ffmpeg_bin)
     spec = spec or get_format("longform")
@@ -199,24 +209,26 @@ def render_longform(
         for index, (kind, start, length, caption) in enumerate(timeline):
             seg = work / f"part_{index:03d}_{kind}.mp4"
             _segment(
-                ffmpeg, clip, audio, seg, start, length, fps,
+                ffmpeg, clip, None, seg, start, length, fps,
                 caption_file=caption, fonts_dir=fonts_dir,
                 crf=crf, preset=preset, loudnorm=None,
                 copy_video=(kind == "copy"),
             )
             segments.append(seg)
         _concat(ffmpeg, segments, output)
-        # single-pass loudness mastering keeps the bed at a comfortable level
-        if loudnorm is not None:
-            mastered = work / "mastered.mp4"
-            _run([
-                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(output), "-c:v", "copy",
-                "-af", _loudnorm_filter(loudnorm),
-                "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
-                "-movflags", "+faststart", str(mastered),
-            ])
-            mastered.replace(output)
+        # one pass over the joined video + the untouched bed: no seam, no re-encode
+        muxed = work / "muxed.mp4"
+        _run([
+            ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(output), "-i", str(audio),
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-t", f"{float(duration):.3f}",
+            "-c:v", "copy",
+            "-af", _loudnorm_filter(loudnorm) if loudnorm is not None else "anull",
+            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart", str(muxed),
+        ])
+        muxed.replace(output)
         return output
     finally:
         for segment in segments:

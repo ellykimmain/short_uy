@@ -56,7 +56,7 @@ with st.sidebar:
         help="Rain / water carry the mix; the frequency and binaural layer sit underneath.",
     )
     tone_level = st.slider(
-        "Frequency prominence", 0.0, 1.0, 0.35, 0.05,
+        "Frequency prominence", 0.0, 1.0, 0.06, 0.01,
         help="0 = ambience only, 1 = the tone as loud as the bed. Low values are easier on the ear.",
     )
 
@@ -96,8 +96,9 @@ for col, label, value in [
 if spec.is_longform:
     st.info(
         "Long-form renders one seamless loop clip and stream-copies it across the film, so a 30 or 60 minute "
-        "session finishes in minutes. The first 1-2 minutes are guided, then the sound is left open; the "
-        "YouTube description is generated with timestamped chapters."
+        "session finishes in minutes. Eight stages run awareness → release → reset → clearing → resonance → "
+        "receptivity → encoding → integration: the opening is guided, each stage gets an on-screen chapter card, "
+        "and the YouTube description is generated with the same timestamped chapters."
     )
 else:
     st.caption(
@@ -171,5 +172,5 @@ if st.button("GENERATE PACK", type="primary", use_container_width=True):
         status.error("Nothing was generated. Check the error above.")
 else:
     st.info(
-        "Tip: for sleep content keep the frequency low in the mix (0.25-0.4) and let the rain carry the bed."
+        "Tip: for sleep content keep the frequency low in the mix (0.05-0.1) and let the bed carry the tone."
     )

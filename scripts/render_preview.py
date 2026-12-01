@@ -47,7 +47,7 @@ def main() -> int:
     parser.add_argument("--format", default="longform", choices=list(FORMATS))
     parser.add_argument("--language", default="English", choices=["English", "Korean"])
     parser.add_argument("--ambience", default=DEFAULT_AMBIENCE, choices=list(AMBIENCE_PRESETS))
-    parser.add_argument("--tone-level", type=float, default=0.35, help="0-1 frequency prominence")
+    parser.add_argument("--tone-level", type=float, default=0.06, help="0-1 frequency prominence")
     parser.add_argument("--no-tts", action="store_true", help="skip guide narration")
     parser.add_argument("--no-ai-visual", action="store_true", help="force the procedural visual")
     parser.add_argument("--out-frame", default=None, help="path for the preview frame")

@@ -10,6 +10,9 @@ So the bed here is layered:
 
 * ``rain``  - pink-tilted noise, band-limited to a soft hiss, slowly breathing
 * ``water`` - darker, rounder noise swelling like a stream
+* ``fire``  - warm flame body (brown/pink, 200-700 Hz) with slow flare, plus
+  random wood crackle and pop: very short exponential bursts of band-passed
+  noise (800-3500 Hz) at irregular timings, sizes and stereo positions
 * ``air``   - very quiet low-passed air to glue the layers
 * ``pad``   - warm low drone tuned to the frequency (f/8 chord), slow LFOs
 * ``tone``  - the carrier (binaural L/R pair) at low level, gently trembling
@@ -38,6 +41,7 @@ AMBIENCE_PRESETS: dict[str, tuple[str, ...]] = {
     "Rain + Water (reference mix)": ("rain", "water", "air", "pad"),
     "Rain": ("rain", "air", "pad"),
     "Water": ("water", "air", "pad"),
+    "Campfire (crackling warmth)": ("fire", "air", "pad"),
     "Soft air + pad": ("air", "pad"),
     "Pad only": ("pad",),
     "None (tone only)": (),
@@ -46,7 +50,17 @@ AMBIENCE_PRESETS: dict[str, tuple[str, ...]] = {
 DEFAULT_AMBIENCE = "Ocean waves (deep sleep)"
 
 # Per-layer peak gains, tuned so the bed lands near -19 dBFS RMS before mastering.
-_LAYER_GAIN = {"waves": 0.145, "rain": 0.095, "water": 0.065, "air": 0.025, "pad": 0.042}
+_LAYER_GAIN = {
+    "waves": 0.145, "rain": 0.095, "water": 0.065, "fire": 0.095,
+    "air": 0.025, "pad": 0.042,
+}
+
+# Campfire crackle: every 35 ms slot may start one pop, so the rhythm is irregular
+# but reproducible from the seed (blocks join without a seam).
+_FIRE_SLOT = 0.035
+_FIRE_PREROLL = 0.06        # a pop may start this long before a block and ring into it
+_FIRE_DENSITY = 0.16        # base share of slots that carry a pop (~4-6 pops/s)
+_FIRE_CRACKLE_GAIN = 0.38
 
 
 @dataclass(frozen=True)
@@ -124,6 +138,16 @@ def _noise_psd(freqs: np.ndarray, kind: str) -> np.ndarray:
         # brown-ish: the low end is what makes water feel warm rather than hissy
         brown = 1.0 / (f ** 1.05)
         shape = brown * (f / (f + 40.0)) / (1.0 + (f / 1400.0) ** 2.2)
+    elif kind == "fire_body":
+        # Warm flame body: brown-ish weight kept between ~120 Hz and ~700 Hz
+        brown = 1.0 / (f ** 1.45)
+        shape = brown * (f / (f + 120.0)) / (1.0 + (f / 620.0) ** 2.4)
+    elif kind == "crackle_low":
+        # Soft woody pops: 500 Hz - 2.2 kHz
+        shape = (f / 500.0) ** 1.5 / (1.0 + (f / 500.0) ** 2.0) / (1.0 + (f / 2200.0) ** 3.0)
+    elif kind == "crackle_high":
+        # Dry snaps: 1.2 kHz - 4.2 kHz
+        shape = (f / 1200.0) ** 1.5 / (1.0 + (f / 1200.0) ** 2.0) / (1.0 + (f / 4200.0) ** 3.0)
     elif kind == "air":
         shape = pink / (1.0 + (f / 700.0) ** 2)
     elif kind == "brown":
@@ -147,6 +171,91 @@ def _shaped_noise(n: int, sample_rate: int, rng: np.random.Generator, kind: str)
 def _smootherstep(x: np.ndarray) -> np.ndarray:
     x = np.clip(x, 0.0, 1.0)
     return x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+
+
+def _fire_hash(seed: int, slots: np.ndarray, salt: int) -> np.ndarray:
+    """Deterministic uniform [0, 1) value per integer slot.
+
+    The campfire schedule must not depend on where a block starts, otherwise the
+    same pop would be cut at a block seam and never ring out. Mixing the slot
+    index (not the block index) keeps every pop identical in every block.
+    """
+    base = np.uint64((int(seed) * 2654435761 + int(salt) * 40503) & 0xFFFFFFFF)
+    h = slots.astype(np.uint64) + base
+    h = (h ^ (h >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+    h = (h ^ (h >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+    h = h ^ (h >> np.uint64(31))
+    return (h >> np.uint64(11)).astype(np.float64) / float(1 << 53)
+
+
+def _fire_block(t: np.ndarray, spec: AmbienceSpec, rng: np.random.Generator):
+    """Campfire: a warm flame body under irregular wood crackle and pop.
+
+    Every pop is generated from its own slot-derived seed, so a pop that starts
+    near the end of a block is reproduced sample-for-sample in the next block and
+    rings out instead of being truncated into a click.
+    """
+    n = t.size
+    sr = spec.sample_rate
+
+    # ---- warm flame body: brown/pink weight, 200-700 Hz, slow flare --------
+    a = _shaped_noise(n, sr, rng, "fire_body")
+    b = _shaped_noise(n, sr, rng, "fire_body")
+    flare = (0.68
+             + 0.16 * np.sin(TWO_PI * t / 3.7 + 0.6)
+             + 0.11 * np.sin(TWO_PI * t / 5.3 + 2.2)
+             + 0.07 * np.sin(TWO_PI * t / 8.9 + 4.1))
+    lean = 0.12 * np.sin(TWO_PI * t / 13.0 + 1.3)
+    left = (_LAYER_GAIN["fire"] * (0.86 * a + 0.30 * b) * flare * (1.0 - lean)).astype(np.float32)
+    right = (_LAYER_GAIN["fire"] * (0.30 * a + 0.86 * b) * flare * (1.0 + lean)).astype(np.float32)
+
+    # ---- crackle & pop ----------------------------------------------------
+    start = float(t[0])
+    end = start + n / sr
+    first_slot = int(math.floor((start - _FIRE_PREROLL) / _FIRE_SLOT)) - 1
+    last_slot = int(math.ceil(end / _FIRE_SLOT)) + 1
+    slots = np.arange(first_slot, last_slot, dtype=np.int64)
+    onsets = slots * _FIRE_SLOT
+
+    # crackles cluster when the flame flares; every 35 ms slot may carry one pop
+    flare_at = 0.55 + 0.45 * np.sin(TWO_PI * onsets / 4.7 + 0.9)
+    density = np.clip(_FIRE_DENSITY * (0.35 + flare_at), 0.0, 0.55)
+    active = np.flatnonzero(_fire_hash(spec.seed, slots, 11) < density)
+    if active.size == 0:
+        return left, right
+
+    position = _fire_hash(spec.seed, slots, 23)
+    amp = _fire_hash(spec.seed, slots, 37)
+    decay = _fire_hash(spec.seed, slots, 53)
+    pan = _fire_hash(spec.seed, slots, 71)
+    tone = _fire_hash(spec.seed, slots, 97)
+    base_sample = int(round(start * sr))
+
+    for index in active:
+        slot = int(slots[index])
+        onset = float(onsets[index]) + float(position[index]) * _FIRE_SLOT
+        decay_s = 0.005 + float(decay[index]) * 0.030           # 5-35 ms decay
+        tau = max(decay_s / 3.0, 0.0016)
+        level = 0.16 + 0.84 * float(amp[index]) ** 1.7          # many soft, few sharp
+        kind = "crackle_high" if tone[index] > 0.42 else "crackle_low"
+        length = max(8, int(min(0.08, decay_s * 4.2) * sr))
+        event_rng = np.random.default_rng((int(spec.seed) * 1_000_003 + slot * 7919) & 0x7FFFFFFFFFFFFFFF)
+        burst = _shaped_noise(length, sr, event_rng, kind)
+        local = np.arange(length, dtype=np.float64) / sr
+        burst = burst * np.exp(-local / tau) * (1.0 - np.exp(-local / 0.0012)) * level
+
+        onset_sample = int(round(onset * sr))
+        i0 = onset_sample - base_sample
+        i1 = i0 + length
+        s0, s1 = max(i0, 0), min(i1, n)
+        if s1 <= s0:
+            continue
+        segment = (burst[s0 - i0:s1 - i0] * _FIRE_CRACKLE_GAIN).astype(np.float32)
+        spread = float(pan[index])
+        left[s0:s1] += segment * np.float32(math.sqrt(0.5 * (1.0 - spread)))
+        right[s0:s1] += segment * np.float32(math.sqrt(0.5 * (1.0 + spread)))
+
+    return left, right
 
 
 def _bed_block(t: np.ndarray, spec: AmbienceSpec, rng: np.random.Generator):
@@ -212,6 +321,11 @@ def _bed_block(t: np.ndarray, spec: AmbienceSpec, rng: np.random.Generator):
         left += _LAYER_GAIN["water"] * l * swell
         right += _LAYER_GAIN["water"] * r * swell
 
+    if "fire" in layers:
+        fire_l, fire_r = _fire_block(t, spec, rng)
+        left += fire_l
+        right += fire_r
+
     if "air" in layers:
         a = _shaped_noise(n, sr, rng, "air")
         b = _shaped_noise(n, sr, rng, "air")
@@ -262,6 +376,11 @@ def _tone_block(t: np.ndarray, spec: AmbienceSpec):
     return (left + sub + fifth).astype(np.float32), (right + sub + fifth).astype(np.float32)
 
 
+# Each block is rendered with a short overlap and crossfaded into the previous one,
+# so the raw noise fields never meet at a hard seam (that seam is a faint tick).
+_BLOCK_XFADE = 0.35
+
+
 def make_ambient_audio(
     frequency: float,
     duration: float,
@@ -286,6 +405,7 @@ def make_ambient_audio(
     if total <= 0:
         raise ValueError("duration must be positive")
     block = max(1, int(spec.block_seconds * sr))
+    xfade = min(int(round(_BLOCK_XFADE * sr)), max(0, block // 4))
 
     rng = np.random.default_rng(spec.seed)
     dither_rng = np.random.default_rng(spec.seed + 991)
@@ -296,19 +416,34 @@ def make_ambient_audio(
         wf.setnchannels(2)
         wf.setsampwidth(2)
         wf.setframerate(sr)
+        carry_l = np.zeros(0, dtype=np.float32)
+        carry_r = np.zeros(0, dtype=np.float32)
         for start in range(0, total, block):
             count = min(block, total - start)
-            t = (start + np.arange(count, dtype=np.float64)) / sr
-            left, right = _bed_block(t, spec, rng)
-            tl, tr = _tone_block(t, spec)
-            left = (left + tl) * spec.gain
-            right = (right + tr) * spec.gain
+            pre = min(int(carry_l.size), start)
+            ext_count = pre + count + xfade
+            t = (start - pre + np.arange(ext_count, dtype=np.float64)) / sr
+            bed_l, bed_r = _bed_block(t, spec, rng)
+            tone_l, tone_r = _tone_block(t, spec)
+            ext_l = (bed_l + tone_l) * spec.gain
+            ext_r = (bed_r + tone_r) * spec.gain
 
+            left = ext_l[pre:pre + count].copy()
+            right = ext_r[pre:pre + count].copy()
+            if pre:
+                # crossfade the block head against the previous block's tail
+                w = _smootherstep(np.arange(pre, dtype=np.float32) / float(pre))
+                left[:pre] = carry_l[:pre] * (1.0 - w) + left[:pre] * w
+                right[:pre] = carry_r[:pre] * (1.0 - w) + right[:pre] * w
+            carry_l = ext_l[pre + count:ext_count].astype(np.float32).copy()
+            carry_r = ext_r[pre + count:ext_count].astype(np.float32).copy()
+
+            t_block = (start + np.arange(count, dtype=np.float64)) / sr
             env = np.ones(count, dtype=np.float32)
             if spec.fade_in > 0:
-                env *= _smootherstep(t / spec.fade_in).astype(np.float32)
+                env *= _smootherstep(t_block / spec.fade_in).astype(np.float32)
             if spec.fade_out > 0:
-                env *= _smootherstep((duration - t) / spec.fade_out).astype(np.float32)
+                env *= _smootherstep((duration - t_block) / spec.fade_out).astype(np.float32)
             left *= env
             right *= env
 

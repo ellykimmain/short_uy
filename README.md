@@ -13,7 +13,7 @@ Brief → Still (AI or procedural) → Seamless loop clip → Rain/water ambienc
 | Format | Canvas | Lengths | Notes |
 | --- | --- | --- | --- |
 | Shorts | 1080×1920 (9:16) | 15 / 30 / 45 / 60 s | hook, loop ending, full-length captions |
-| Long-form | 1920×1080 (16:9) | 10 / 30 / 60 min | two-stage session, guided opening, timestamped description |
+| Long-form | 1920×1080 (16:9) | 10 / 30 / 60 min | eight-stage session, guided opening, timestamped chapters |
 
 ### Sound: ambience first, frequency underneath
 
@@ -22,14 +22,20 @@ way sleep/rest channels in this niche (@브레인소다 and similar) actually so
 
 - **rain** – pink-tilted, band-limited noise with a slow breath
 - **water** – darker noise that swells like a stream
+- **fire** – warm flame body (200–700 Hz) with a slow 3–9 s flare, plus wood
+  crackle: 5–35 ms exponential noise bursts (800–3500 Hz) at irregular timings,
+  sizes and stereo positions, so it reads as a real campfire rather than hiss
 - **air** – very quiet low-passed air to glue the layers
 - **pad** – warm low drone tuned to the frequency (f/8 chord, detuned pairs)
 - **tone** – the carrier as a binaural L/R pair (default 6 Hz offset) at low level
 
 `tone_level` (UI: *Frequency prominence*) sets how much of the carrier you hear;
-`ambience` picks the layer set (rain + water by default, rain only, water only,
-soft air + pad, pad solo, or tone only). Everything is stereo 48 kHz, dithered,
-fade-in/out, and mastered with `loudnorm` (-18 LUFS long-form, -16 LUFS Shorts).
+`ambience` picks the layer set — ocean waves (default), rain + water, rain, water,
+**campfire**, soft air + pad, pad solo, or tone only. Everything is stereo 48 kHz,
+dithered, fade-in/out, and mastered with `loudnorm` (-18 LUFS long-form,
+-16 LUFS Shorts). Blocks are rendered with a 0.35 s overlap and crossfaded, so a
+long file has no seam click, and a campfire pop that starts near a block edge
+rings out instead of being cut.
 
 ### Visual: night-safe cinematic light
 
@@ -41,19 +47,26 @@ run all night without eye strain. When the Gemini image model is available, its
 still is used as the base with a symmetric eased Ken-Burns drift plus the same
 wash, vignette and grain.
 
-### Long-form blueprint (two stages)
+### Long-form blueprint (eight stages)
 
-The title, the guide narration and the YouTube description follow the two-stage
-shape of the reference channels:
+A session is one protocol, not a playlist: each stage clears the ground for the
+next, and the title, the burned-in chapter cards, the guided narration and the
+YouTube description are all rendered from the same stage list.
 
-1. `00:00–10:00` **Nervous System Reset · Parasympathetic Calm** — long exhales,
-   rain and a warm pad, nothing to follow.
-2. `10:00–30:00` **Abundance & Luck Encoding** — once settled, the frequency and
-   binaural layer hold an open, receptive state.
+1. `00:00` **Stage 1 · Somatic Awareness** — notice what the body is holding; nothing is fixed yet.
+2. `03:00` **Stage 2 · Tension & Stress Release** — long exhales carry the old grip out.
+3. `07:00` **Stage 3 · Nervous System Reset** — sympathetic overdrive off, parasympathetic calm on.
+4. `11:00` **Stage 4 · Deep Clearing & Purification** — rinse the mental static until the space is clean.
+5. `15:00` **Stage 5 · Frequency Alignment** — the carrier and a slow theta rhythm settle into it.
+6. `19:00` **Stage 6 · Open Receptivity** — doubt and urgency set down; open without reaching.
+7. `22:00` **Stage 7 · Abundance & Luck Encoding** — what is wanted is imprinted as already natural.
+8. `26:00` **Stage 8 · Deep Integration & Sleep** — the imprint settles while the body sleeps.
 
-The split is a third of the film (rounded to the minute), so 30 min → 10:00 and
-60 min → 20:00. The description is generated with those real timestamps, a
-"how to listen" block (headphones, low volume, skip to the encoding stage) and a
+(Timestamps above are the 30 minute split; 60 min and 10 min follow the same
+proportions. Boundaries round to a minute from 30 min up, 30 s from 15 min, 10 s
+from 5 min, and whole seconds for a preview.) The description carries the real
+chapters, the arc line (`awareness → release → reset → clearing → resonance →
+receptivity → encoding → integration`), a "how to listen" block and a
 disclaimer — no medical claims, no promised outcomes.
 
 ### Why long-form renders fast
@@ -64,6 +77,11 @@ video for un-narrated spans and only re-encodes the guided segments that carry
 burned captions, then joins the pieces with the concat demuxer. A 60 minute film
 finishes in minutes instead of an hour, and the result is still a normal
 constant-frame-rate H.264 file.
+
+The pieces are assembled **video only**, and the untouched bed is muxed once at
+the end with a single AAC encode. Per-segment audio plus `-c copy` used to put an
+AAC frame boundary at every caption seam, which was audible as a small dip; one
+continuous encode cannot have one.
 
 ## Run
 
@@ -116,7 +134,7 @@ short_uy/
 │  ├─ config.py     # env/config, ffmpeg resolution
 │  ├─ formats.py    # 9:16 and 16:9 canvas specs, durations, validation
 │  ├─ generator.py  # orchestration and metadata/description
-│  ├─ longform.py   # two-phase plan, guide scripts, YouTube description
+│  ├─ longform.py   # eight-stage protocol, guide scripts, YouTube description
 │  ├─ presets.py    # frequency and theme identities
 │  ├─ quality.py    # short and long-form scoring
 │  ├─ tts.py        # Gemini TTS (WAV/PCM, style metadata)

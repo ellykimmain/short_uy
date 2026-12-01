@@ -28,12 +28,14 @@ from .audio import (
 from .captions import make_ass, resolve_font
 from .formats import FormatSpec, get_format, resolve_duration
 from .longform import (
+    ARC_EN,
     ENCODE,
     RESET,
     build_description,
     build_phases,
     default_encode_script,
     default_reset_script,
+    phase_by_key,
     timestamp,
 )
 from .presets import FREQUENCY_PRESETS, THEME_LABELS_KO, THEME_PRESETS
@@ -47,6 +49,13 @@ VISUAL_VERSION = "v3-silk"
 
 RESET_STYLE = "calm, soft, slow and intimate; long pauses; like a gentle guide at bedtime"
 ENCODE_STYLE = "warm, quiet, confident and encouraging; unhurried, almost a whisper"
+
+
+def card_title_size(text: str, spec: FormatSpec) -> int:
+    """Shrink a chapter title so it stays inside ~82% of the canvas width."""
+    limit = spec.width * 0.82
+    estimated = int(limit / max(1, len(text)) / 0.60)
+    return max(int(spec.title_font_size * 0.42), min(spec.title_font_size, estimated))
 
 
 class ShortFactory:
@@ -109,23 +118,35 @@ strong depth, controlled highlights, no text, no logo, no watermark.
     def _longform_brief(self, frequency, theme, duration, language, variant):
         ko = str(language).lower().startswith("ko")
         phases = build_phases(duration, language)
-        reset, encode = phases[0], phases[-1]
         p = FREQUENCY_PRESETS[frequency]
+        stage_lines = "\n".join(
+            f"{phase.number}) {timestamp(phase.start)}-{timestamp(phase.end)} {phase.title} - {phase.short}"
+            for phase in phases
+        )
         prompt = f"""
-You are writing a long-form sleep / nervous-system session for a premium YouTube channel.
+You are writing an eight-stage long-form sleep / nervous-system session for a premium YouTube channel.
 Frequency: {frequency} Hz. Angle: {p['angle']}. Theme: {theme}: {THEME_PRESETS[theme]}.
 Total length: {duration} seconds ({timestamp(duration)}). Language: {language}. Variant: {variant}.
 
-Structure (two stages, from the channel reference):
-1) {timestamp(reset.start)}-{timestamp(reset.end)} {reset.title} - nervous system reset, parasympathetic calm, long exhales, no demands.
-2) {timestamp(encode.start)}-{timestamp(encode.end)} {encode.title} - once settled, an open receptive state, imagining what one wants to receive.
-The opening is guided by voice for roughly 100 seconds; after that the film is sound only.
+This is one protocol, not a playlist. Every stage clears the ground for the next:
+{ARC_EN}
+
+Stages (chapter cards are already burned in from these titles):
+{stage_lines}
+
+Write:
+1) reset_script - the guided opening over stages 1-3, about 160 words (100-120 seconds spoken):
+   first let the listener notice what the body is holding, then let long exhales carry it out,
+   then let the nervous system settle. No fixing, no diagnosing, no claims.
+2) encode_script - the stage-7 cue, about 85 words (50-70 seconds spoken): imprint what the listener
+   wants as already natural, then hand the session over to sleep.
+
+The order must be audible in the writing: awareness, then release, then reset, then clearing,
+resonance, receptivity, encoding, integration. Do not jump straight to calm.
 
 Rules:
 - Calm, second person, present tense, short sentences. Real speech, not marketing copy.
 - No medical claims, no guarantees of luck, money or healing. Never promise an outcome.
-- The reset script should be about 150 words (slow pacing, 90-120 seconds spoken).
-- The encoding script should be about 70 words (45-60 seconds spoken) and may be used as a mid-film cue.
 - Visual prompt: horizontal 16:9 cinematic scene, slow flowing silk light, drifting fog, deep calm night palette,
   no people, no text, no logo, no watermark.
 
@@ -135,10 +156,10 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
         result = self.ai.generate_content(prompt)
         number = int(round(float(frequency)))
         if ko:
-            title = f"{number} Hz | 자율신경 안정 & 행운·풍요 인코딩 · 깊은 수면"
+            title = f"{number} Hz | 8단계 자율신경 리셋 & 행운·풍요 각인 · 깊은 수면"
         else:
-            title = (f"{number} Hz · Nervous System Reset & Abundance Encoding "
-                     "| Deep Sleep, Calm & Luck")
+            title = (f"{number} Hz · 8-Stage Nervous System Reset & Abundance Encoding "
+                     "| Deep Sleep & Luck")
         fallback = {
             "title": title,
             "reset_script": default_reset_script(frequency, theme),
@@ -217,7 +238,7 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
         use_tts=True,
         format_key="shorts",
         ambience=DEFAULT_AMBIENCE,
-        tone_level=0.35,
+        tone_level=0.06,
         binaural_hz=6.0,
         guide_narration=True,
         progress=None,
@@ -265,62 +286,96 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
         voices: list[tuple[Path, float]] = []
         duck: list[tuple[float, float]] = []
         cues: list[tuple[float, float, Path]] = []
+        cue_roles: list[str] = []
         phases = build_phases(duration, language) if spec.is_longform else []
         description = ""
         fonts_dir = resolve_font(language, self.config.fonts_dir)[1]
         language_code = "ko-KR" if str(language).lower().startswith("ko") else "en-US"
+        ko = language_code.startswith("ko")
 
         step("narration", 0.52)
         if spec.is_longform:
-            reset_phase = phases[0]
+            reset_phase = phase_by_key(phases, RESET) or phases[0]
+            encode_phase = phase_by_key(phases, ENCODE) or phases[-1]
             reset_text = brief.get("reset_script", "")
             encode_text = brief.get("encode_script", "")
+
+            # the guided opening walks stages 1-3: notice, release, reset
             reset_len = 0.0
+            reset_voiced = False
             if use_tts and guide_narration and reset_text:
                 reset_voice = out / f"{slug}_voice_reset.wav"
                 if generate_tts(self.ai, reset_text, reset_voice, self.config.default_voice,
                                 language_code, style=RESET_STYLE):
                     reset_len = wav_seconds(reset_voice)
                     if reset_len > 0:
+                        reset_voiced = True
                         voices.append((reset_voice, 1.5))
                         duck.append((1.5, 1.5 + reset_len + 0.5))
             if reset_len <= 0:
-                # no voice available: the guide still reads on screen, but a shorter card
                 reset_len = 12.0 if not guide_narration else min(60.0, max(20.0, duration * 0.5))
-            phase_limit = float(phases[1].start) - 1.0 if len(phases) > 1 else float(duration)
-            cue_len = max(6.0, min(float(duration), reset_len + 3.0, max(6.0, phase_limit)))
-            reset_caption = out / f"{slug}_caption_reset.ass"
+            phase_limit = float(reset_phase.end) - 1.0
+            cue_len = max(4.0, min(float(duration), reset_len + 3.0, max(4.0, phase_limit)))
+            reset_caption = out / f"{slug}_caption_stage{reset_phase.number}.ass"
+            opening_label = "8\ub2e8\uacc4 \uc138\uc158 \u00b7 \uc548\ub0b4 \uad6c\uac04" if ko else "Eight stages \u00b7 guided opening"
             make_ass(
-                reset_text if (reset_len > 12 and guide_narration) else "",
+                reset_text if reset_voiced else "",
                 cue_len, reset_caption, spec, language=language, start=1.2,
                 speech_duration=max(1.0, reset_len), title=f"{int(round(float(frequency)))} Hz",
-                subtitle=reset_phase.title, fonts_dir=fonts_dir,
+                subtitle=opening_label, fonts_dir=fonts_dir,
             )
             cues.append((0.0, cue_len, reset_caption))
+            cue_roles.append(reset_phase.key)
+            covered = {reset_phase.key}
 
-            encode_phase = phases[-1]
+            # the stage-7 encoding cue
             encode_start = float(encode_phase.start) + 4.0
-            encode_len = 0.0
             if encode_start + 10.0 < duration:
+                encode_len = 0.0
+                encode_voiced = False
                 if use_tts and guide_narration and encode_text:
                     encode_voice = out / f"{slug}_voice_encode.wav"
                     if generate_tts(self.ai, encode_text, encode_voice, self.config.default_voice,
                                     language_code, style=ENCODE_STYLE):
                         encode_len = wav_seconds(encode_voice)
                         if encode_len > 0:
+                            encode_voiced = True
                             voices.append((encode_voice, encode_start + 1.0))
                             duck.append((encode_start + 1.0, encode_start + 1.0 + encode_len + 0.5))
                 if encode_len <= 0:
                     encode_len = min(24.0, max(10.0, duration * 0.25))
                 encode_cue = max(6.0, min(duration - encode_start, encode_len + 3.0))
-                encode_caption = out / f"{slug}_caption_encode.ass"
+                encode_caption = out / f"{slug}_caption_stage{encode_phase.number}.ass"
                 make_ass(
-                    encode_text if (encode_len > 10 and guide_narration) else "",
+                    encode_text if encode_voiced else "",
                     encode_cue, encode_caption, spec, language=language, start=1.0,
                     speech_duration=max(1.0, encode_len), title=encode_phase.title,
-                    subtitle=None, fonts_dir=fonts_dir,
+                    subtitle=encode_phase.short, fonts_dir=fonts_dir,
+                    title_font_size=card_title_size(encode_phase.title, spec),
                 )
                 cues.append((encode_start, encode_cue, encode_caption))
+                cue_roles.append(encode_phase.key)
+                covered.add(encode_phase.key)
+
+            # chapter card for every remaining stage, so the protocol is visible on screen
+            for phase in phases:
+                if phase.key in covered or phase.length <= 0 or phase.start < cue_len:
+                    continue
+                card_len = max(0.8, min(6.0, phase.length * 0.9))
+                card = out / f"{slug}_caption_stage{phase.number}.ass"
+                fade_ms = int(max(120, min(700, card_len * 1000 * 0.28)))
+                make_ass(
+                    "", card_len, card, spec, language=language, start=0.0,
+                    title=phase.title, subtitle=phase.short, fonts_dir=fonts_dir,
+                    title_font_size=card_title_size(phase.title, spec),
+                    title_fade=(fade_ms, fade_ms),
+                )
+                cues.append((float(phase.start), card_len, card))
+                cue_roles.append(phase.key)
+
+            paired = sorted(zip(cues, cue_roles), key=lambda item: item[0][0])
+            cues = [cue for cue, _ in paired]
+            cue_roles = [role for _, role in paired]
 
             description = build_description(
                 brief.get("title", ""), phases, float(frequency), theme,
@@ -347,6 +402,7 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
                 subtitle=theme.upper(), fonts_dir=fonts_dir,
             )
             cues = [(0.0, duration, caption_file)]
+            cue_roles = ["short"]
             description = brief.get("description", "")
 
         # ---- audio ----------------------------------------------------------
@@ -416,7 +472,7 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
         brief["visual"] = {"ai_generated": ai_visual, "still": still.name, "calm_grade": calm}
         brief["timeline"] = [
             {"start": timestamp(cue[0]), "seconds": round(cue[1], 1), "role": role}
-            for cue, role in zip(cues, ([RESET, ENCODE] if spec.is_longform else ["short"]))
+            for cue, role in zip(cues, cue_roles)
         ]
         if phases:
             brief["phases"] = [

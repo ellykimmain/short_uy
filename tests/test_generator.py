@@ -49,6 +49,7 @@ def test_short_brief_falls_back_and_localises(factory):
 def test_longform_brief_has_both_stage_scripts(factory):
     brief = factory._longform_brief("888", "Abundance", 1800, "English", 1)
     assert "Nervous System Reset" in brief["title"]
+    assert "8-Stage" in brief["title"]
     assert len(brief["reset_script"].split()) > 80
     assert len(brief["encode_script"].split()) > 30
     assert brief["visual_prompt"]
@@ -68,6 +69,16 @@ def test_generate_longform_without_api_key(factory):
     assert "00:" in metadata["youtube_description"]
     assert metadata["quality"]["pass"] is True or metadata["quality"]["overall"] > 0
     assert not metadata["visual"]["ai_generated"]
+    # the eight-stage protocol reaches the metadata, not just the description
+    assert len(metadata["phases"]) == 8
+    assert metadata["phases"][0]["title"].startswith("Stage 1 · Somatic Awareness")
+    assert metadata["phases"][-1]["title"].startswith("Stage 8 · Deep Integration & Sleep")
+    assert [phase["key"] for phase in metadata["phases"]] == [
+        "somatic", "release", "reset", "clearing", "alignment", "receptive", "encode", "integrate",
+    ]
+    assert "Stage 8 · Deep Integration & Sleep" in metadata["youtube_description"]
+    roles = [item["role"] for item in metadata["timeline"]]
+    assert roles and set(roles) <= {phase["key"] for phase in metadata["phases"]}
 
 
 def test_generate_short_still_works(factory):

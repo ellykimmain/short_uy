@@ -161,7 +161,8 @@ def wrap_lines(text: str, max_chars: int, max_lines: int = 2) -> str:
     return "\\N".join(lines)
 
 
-def _style_block(spec: FormatSpec, family: str, size: int) -> str:
+def _style_block(spec: FormatSpec, family: str, size: int, title_size: int | None = None) -> str:
+    title_size = int(title_size or spec.title_font_size)
     return (
         "[V4+ Styles]\n"
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
@@ -169,9 +170,9 @@ def _style_block(spec: FormatSpec, family: str, size: int) -> str:
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
         f"Style: Caption,{family},{size},&H00F4EFE6,&H00FFFFFF,&H00111214,&H7A000000,"
         f"0,0,0,0,100,100,0.8,0,1,2.0,1.2,2,90,90,{spec.caption_margin_v},1\n"
-        + f"Style: Title,{family},{spec.title_font_size},&H00F7F2E8,&H00FFFFFF,&H00111214,&H5A000000,"
+        + f"Style: Title,{family},{title_size},&H00F7F2E8,&H00FFFFFF,&H00111214,&H5A000000,"
         "0,0,0,0,100,100,6.0,0,1,1.6,1.4,5,80,80,0,1\n"
-        + f"Style: Subtitle,{family},{max(24, int(spec.title_font_size * 0.45))},&H00DAD3C6,&H00FFFFFF,"
+        + f"Style: Subtitle,{family},{max(24, int(title_size * 0.45))},&H00DAD3C6,&H00FFFFFF,"
         "&H00111214,&H5A000000,0,0,0,0,100,100,3.4,0,1,1.2,1.0,5,80,80,0,1\n"
     )
 
@@ -190,8 +191,15 @@ def make_ass(
     font_size: int | None = None,
     fonts_dir: str | None = None,
     min_chunk: float = 1.1,
+    title_font_size: int | None = None,
+    title_fade: tuple[int, int] = (700, 900),
 ) -> Path:
-    """Write an ASS file for ``text`` spoken inside ``[start, start+speech_duration]``."""
+    """Write an ASS file for ``text`` spoken inside ``[start, start+speech_duration]``.
+
+    ``title_font_size`` / ``title_fade`` shape the intro or chapter card: chapter
+    cards have long titles and can be short, so they need their own size and a
+    fade that still leaves the card legible.
+    """
     spec = spec or get_format("shorts")
     family, resolved_dir = resolve_font(language, fonts_dir)
     size = int(font_size or spec.caption_font_size)
@@ -227,16 +235,24 @@ def make_ass(
         )
         cursor = end
 
+    title_size = int(title_font_size or spec.title_font_size)
     if title:
-        hold_end = min(duration, start + max(2.0, spec.title_hold))
+        fade_in_ms, fade_out_ms = (int(title_fade[0]), int(title_fade[1]))
+        hold = max(1.0, spec.title_hold)
+        if title_size != spec.title_font_size:
+            # a smaller card sits a little lower so it keeps its optical centre
+            title_y = spec.title_margin_v + (spec.title_font_size - title_size) // 2
+        else:
+            title_y = spec.title_margin_v
+        hold_end = min(duration, start + hold)
         events.append(
             f"Dialogue: 1,{_ass_time(start + 0.3)},{_ass_time(hold_end)},Title,,0,0,0,,"
-            f"{{\\fad(700,900)\\pos({spec.width // 2},{spec.title_margin_v})}}{_escape(title)}"
+            f"{{\\fad({fade_in_ms},{fade_out_ms})\\pos({spec.width // 2},{title_y})}}{_escape(title)}"
         )
         if subtitle:
             events.append(
                 f"Dialogue: 1,{_ass_time(start + 0.9)},{_ass_time(hold_end)},Subtitle,,0,0,0,,"
-                f"{{\\fad(900,900)\\pos({spec.width // 2},{spec.title_margin_v + int(spec.title_font_size * 0.95)})}}"
+                f"{{\\fad({fade_in_ms},{fade_out_ms})\\pos({spec.width // 2},{title_y + int(title_size * 0.95)})}}"
                 f"{_escape(subtitle)}"
             )
 
@@ -248,7 +264,7 @@ def make_ass(
         "WrapStyle: 2\n"
         "ScaledBorderAndShadow: yes\n"
         "YCbCr Matrix: TV.709\n\n"
-        + _style_block(spec, family, size)
+        + _style_block(spec, family, size, title_size)
         + "\n[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
         + "\n".join(events)

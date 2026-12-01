@@ -35,7 +35,7 @@ def score_brief(brief: dict, duration: int) -> dict:
 
 
 def score_longform(brief: dict, duration: int, phases: list, description: str) -> dict:
-    """Score a two-phase long-form package (title, scripts, description, visual)."""
+    """Score an eight-stage long-form package (title, scripts, description, visual)."""
     import re
 
     title = str(brief.get("title", ""))
@@ -60,7 +60,7 @@ def score_longform(brief: dict, duration: int, phases: list, description: str) -
     if not phases or len(phases) < 2:
         structure -= 40
     stamps = re.findall(r"\d{1,2}:\d{2}", desc)
-    if len(stamps) < 4:
+    if len(stamps) < max(4, len(phases or [])):
         structure -= 20
     for phase in phases or []:
         if phase.title not in desc:

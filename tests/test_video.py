@@ -1,7 +1,10 @@
 """Rendering: shorts, long-form with stream-copied spans, and probing."""
 
 import shutil
+import subprocess
+import wave
 
+import numpy as np
 import pytest
 
 from short_factory.audio import ambience_spec, make_ambient_audio
@@ -9,7 +12,7 @@ from short_factory.captions import make_ass
 from short_factory.config import resolve_ffmpeg
 from short_factory.formats import FormatSpec
 from short_factory.presets import FREQUENCY_PRESETS
-from short_factory.video import extract_frame, probe, render_longform, render_short
+from short_factory.video import _segment, extract_frame, probe, render_longform, render_short
 from short_factory.visuals import render_loop_clip
 
 FFMPEG = resolve_ffmpeg("ffmpeg")
@@ -91,3 +94,42 @@ def test_extract_frame(tmp_path, clip):
     shutil.copyfile(clip, media)
     frame = extract_frame(media, 0.5, tmp_path / "frame.jpg", FFMPEG)
     assert frame.exists() and frame.stat().st_size > 500
+
+
+def _decode_audio(path, ffmpeg, sample_rate=8000):
+    out = path.with_name(path.stem + "_decoded.wav")
+    subprocess.run(
+        [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(path),
+         "-vn", "-ac", "1", "-ar", str(sample_rate), str(out)],
+        check=True,
+    )
+    with wave.open(str(out), "rb") as wf:
+        params = wf.getparams()
+        data = np.frombuffer(wf.readframes(params.nframes), dtype=np.int16).astype(np.float32)
+    return sample_rate, data / 32768.0
+
+
+def test_longform_caption_segments_carry_no_audio(clip, tmp_path):
+    """Audio is muxed once at the end; the pieces themselves are video only."""
+    seg = _segment(FFMPEG, clip, None, tmp_path / "seg.mp4", 0.0, 1.0, 10, copy_video=True)
+    assert probe(seg, FFMPEG).get("audio_codec") is None
+
+
+def test_longform_audio_has_no_gap_at_caption_seams(clip, tmp_path):
+    audio = tmp_path / "bed.wav"
+    make_ambient_audio(528, 6, audio, spec=ambience_spec(duration=6))
+    cue_a = make_ass("Welcome. Let the body rest.", 6, tmp_path / "a.ass", TINY_LONG, start=0.0)
+    cue_b = make_ass("Stay open and receive.", 6, tmp_path / "b.ass", TINY_LONG, start=0.0)
+    out = render_longform(
+        clip, audio, tmp_path / "seams.mp4", 6, FFMPEG, spec=TINY_LONG,
+        cues=[(0.0, 1.4, cue_a), (2.0, 1.0, cue_b), (4.0, 1.2, cue_a)], crf=28, loudnorm=None,
+    )
+    rate, data = _decode_audio(out, FFMPEG)
+    assert abs(data.size / rate - 6.0) < 0.3
+    window = int(0.02 * rate)
+    body = data[int(0.5 * rate):int(5.5 * rate)]
+    levels = np.sqrt(np.mean(body[: body.size // window * window].reshape(-1, window) ** 2, axis=1))
+    assert levels.min() > levels.mean() * 0.05, "a dropout at a caption seam"
+    for seam in (1.4, 3.0, 5.2):
+        around = data[int((seam - 0.05) * rate):int((seam + 0.05) * rate)]
+        assert float(np.sqrt(np.mean(around ** 2))) > float(np.sqrt(np.mean(data ** 2))) * 0.2
