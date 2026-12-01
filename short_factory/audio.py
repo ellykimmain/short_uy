@@ -217,9 +217,9 @@ def _fire_block(t: np.ndarray, spec: AmbienceSpec, rng: np.random.Generator):
     slots = np.arange(first_slot, last_slot, dtype=np.int64)
     onsets = slots * _FIRE_SLOT
 
-    # crackles cluster when the flame flares; every 35 ms slot may carry one pop
-    flare_at = 0.55 + 0.45 * np.sin(TWO_PI * onsets / 4.7 + 0.9)
-    density = np.clip(_FIRE_DENSITY * (0.35 + flare_at), 0.0, 0.55)
+    # crackles cluster sparsely when the flame flares; keep it organic, not rhythmic typing
+    flare_at = 0.50 + 0.50 * np.sin(TWO_PI * onsets / 4.7 + 0.9)
+    density = np.clip(_FIRE_DENSITY * (0.18 + 0.55 * flare_at), 0.0, 0.22)
     active = np.flatnonzero(_fire_hash(spec.seed, slots, 11) < density)
     if active.size == 0:
         return left, right
@@ -242,7 +242,7 @@ def _fire_block(t: np.ndarray, spec: AmbienceSpec, rng: np.random.Generator):
         event_rng = np.random.default_rng((int(spec.seed) * 1_000_003 + slot * 7919) & 0x7FFFFFFFFFFFFFFF)
         burst = _shaped_noise(length, sr, event_rng, kind)
         local = np.arange(length, dtype=np.float64) / sr
-        burst = burst * np.exp(-local / tau) * (1.0 - np.exp(-local / 0.0012)) * level
+        burst = burst * np.exp(-local / tau) * (1.0 - np.exp(-local / 0.0028)) * level * 0.62
 
         onset_sample = int(round(onset * sr))
         i0 = onset_sample - base_sample

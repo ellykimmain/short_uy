@@ -106,26 +106,26 @@ def _structure(width: int, height: int, phase: float, seed: int):
     # ribbons are spread across the frame and only gently warped, so they read as
     # flowing curtains rather than a crossing mesh
     specs = (
-        # base offset, amplitude, wave number, width, speed, phase offset, sheen
-        (-0.355, 0.070, 1.55, 0.050, 0.80, 0.0, 2.4),
-        (-0.175, 0.088, 2.05, 0.042, -1.10, 2.1, 3.2),
-        (0.005, 0.100, 1.40, 0.054, 0.60, 4.0, 1.9),
-        (0.180, 0.082, 2.40, 0.038, -1.50, 5.2, 4.1),
-        (0.350, 0.060, 1.85, 0.032, 1.20, 7.3, 2.8),
+        # base offset, amplitude, wave number, width, integer speed, phase offset, sheen
+        (-0.355, 0.070, 1.55, 0.050, 1.0, 0.0, 2.4),
+        (-0.175, 0.088, 2.05, 0.042, -1.0, 2.1, 3.2),
+        (0.005, 0.100, 1.40, 0.054, 1.0, 4.0, 1.9),
+        (0.180, 0.082, 2.40, 0.038, -2.0, 5.2, 4.1),
+        (0.350, 0.060, 1.85, 0.032, 1.0, 7.3, 2.8),
     )
     for base, amp, kx, width, speed, offset, sheen_freq in specs:
         centre = (base
                   + amp * np.sin(kx * X + speed * ph + offset)
-                  + 0.35 * amp * np.sin(2.2 * kx * X - 0.60 * ph + offset * 1.7))
+                  + 0.35 * amp * np.sin(2.2 * kx * X - 1.0 * ph + offset * 1.7))
         d = (Y - centre) / width
-        sheen = 0.70 + 0.30 * np.sin(sheen_freq * X - 1.10 * ph + offset)
+        sheen = 0.70 + 0.30 * np.sin(sheen_freq * X - 1.0 * ph + offset)
         halo = np.exp(-d * d)
         core = np.exp(-(d * 2.6) ** 2) * 0.55      # thin bright centre line
         bands += ((halo + core) * sheen).astype(np.float32)
     bands = np.clip(bands * 0.62, 0.0, 1.0) ** 1.35
 
-    fog = (np.sin(1.15 * X + 0.85 * Y + 0.70 * ph + off)
-           * np.sin(0.90 * X - 1.45 * Y - 0.50 * ph + 0.5))
+    fog = (np.sin(1.15 * X + 0.85 * Y + 1.0 * ph + off)
+           * np.sin(0.90 * X - 1.45 * Y - 1.0 * ph + 0.5))
     fog = _smoothstep(0.05, 0.95, 0.5 + 0.5 * fog).astype(np.float32)
     return bands, fog
 
