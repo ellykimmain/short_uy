@@ -276,6 +276,107 @@ def make_ass(
     return output
 
 
+def _ass_seconds(text: str) -> float:
+    """Parse an ASS timestamp (``H:MM:SS.cc``) back into seconds."""
+    hours, minutes, rest = str(text).strip().split(":")
+    return int(hours) * 3600 + int(minutes) * 60 + float(rest)
+
+
+def _split_ass(path: Path) -> tuple[list[str], list[str]]:
+    """Return ``(style lines, dialogue lines)`` of an ASS file."""
+    styles: list[str] = []
+    events: list[str] = []
+    section = ""
+    for raw in Path(path).read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            section = line.lower()
+            continue
+        if section == "[v4+ styles]" and line.startswith("Style:"):
+            styles.append(line)
+        elif section == "[events]" and line.startswith("Dialogue:"):
+            events.append(line)
+    return styles, events
+
+
+def merge_ass(
+    sources: list[tuple[float, Path]],
+    output: Path,
+    spec: FormatSpec | None = None,
+    window: tuple[float, float] | None = None,
+) -> Path:
+    """Write one ASS file that carries several caption files on one timeline.
+
+    ``sources`` is a list of ``(offset, path)``: every event of a source is moved
+    by its offset. Styles are renamed per source, so files made with a different
+    title size (a chapter card next to a full caption block) keep their own
+    typography instead of inheriting the first file's. ``window`` clips the
+    result to ``[start, end]`` in the merged timeline, which is what a burned
+    segment needs: libass then sees times relative to that segment.
+    """
+    spec = spec or get_format("longform")
+    script_info = (
+        "[Script Info]\n"
+        "ScriptType: v4.00+\n"
+        f"PlayResX: {spec.width}\n"
+        f"PlayResY: {spec.height}\n"
+        "WrapStyle: 2\n"
+        "ScaledBorderAndShadow: yes\n"
+        "YCbCr Matrix: TV.709\n"
+    )
+    low, high = (window if window is not None else (float("-inf"), float("inf")))
+
+    styles_out: list[str] = []
+    events_out: list[str] = []
+    for index, (offset, path) in enumerate(sources):
+        if path is None or not Path(path).exists():
+            continue
+        styles, events = _split_ass(Path(path))
+        prefix = f"M{index}_"
+        renamed: dict[str, str] = {}
+        for style in styles:
+            fields = style[len("Style:"):].split(",")
+            name = fields[0].strip() or "Default"
+            new_name = prefix + name
+            renamed[name] = new_name
+            fields[0] = new_name
+            styles_out.append("Style:" + ",".join(fields))
+        for event in events:
+            fields = event[len("Dialogue:"):].split(",", 9)
+            if len(fields) < 10:
+                continue
+            start = _ass_seconds(fields[1]) + offset
+            end = _ass_seconds(fields[2]) + offset
+            if end <= low or start >= high:
+                continue
+            start, end = max(start, low), min(end, high)
+            if end - start < 0.05:
+                continue
+            style = fields[3].strip()
+            fields[3] = renamed.get(style, prefix + style)
+            fields[1] = _ass_time(start)
+            fields[2] = _ass_time(end)
+            events_out.append("Dialogue:" + ",".join(fields))
+
+    events_out.sort(key=lambda line: _ass_seconds(line[len("Dialogue:"):].split(",", 3)[1]))
+    content = (
+        script_info
+        + "\n[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+        "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        + "\n".join(styles_out)
+        + "\n\n[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        + "\n".join(events_out)
+        + "\n"
+    )
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(content, encoding="utf-8")
+    return output
+
+
 def ass_filter(caption_file: Path, fonts_dir: str | None = None) -> str:
     """Build the ffmpeg ``ass=`` filter expression for a caption file."""
     path = Path(caption_file).as_posix().replace("\\", "/")

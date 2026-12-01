@@ -12,7 +12,7 @@ from short_factory.captions import make_ass
 from short_factory.config import resolve_ffmpeg
 from short_factory.formats import FormatSpec
 from short_factory.presets import FREQUENCY_PRESETS
-from short_factory.video import _segment, extract_frame, probe, render_longform, render_short
+from short_factory.video import _render_burn, _render_copy, extract_frame, probe, render_longform, render_short
 from short_factory.visuals import render_loop_clip
 
 FFMPEG = resolve_ffmpeg("ffmpeg")
@@ -109,10 +109,12 @@ def _decode_audio(path, ffmpeg, sample_rate=8000):
     return sample_rate, data / 32768.0
 
 
-def test_longform_caption_segments_carry_no_audio(clip, tmp_path):
+def test_longform_pieces_carry_no_audio(clip, tmp_path):
     """Audio is muxed once at the end; the pieces themselves are video only."""
-    seg = _segment(FFMPEG, clip, None, tmp_path / "seg.mp4", 0.0, 1.0, 10, copy_video=True)
-    assert probe(seg, FFMPEG).get("audio_codec") is None
+    burn = _render_burn(FFMPEG, clip, tmp_path / "burn.mp4", 0.0, 10, 10)
+    copy = _render_copy(FFMPEG, clip, tmp_path / "copy.mp4", 10)
+    assert probe(burn, FFMPEG).get("audio_codec") is None
+    assert probe(copy, FFMPEG).get("audio_codec") is None
 
 
 def test_longform_audio_has_no_gap_at_caption_seams(clip, tmp_path):

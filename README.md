@@ -69,7 +69,7 @@ chapters, the arc line (`awareness → release → reset → clearing → resona
 receptivity → encoding → integration`), a "how to listen" block and a
 disclaimer — no medical claims, no promised outcomes.
 
-### Why long-form renders fast
+### Why long-form renders fast - and why it does not jump
 
 Every format renders **one seamless loop clip** (6 s for Shorts, 10 s for
 long-form). Long-form repeats it with `ffmpeg -stream_loop`, **stream-copies** the
@@ -77,6 +77,28 @@ video for un-narrated spans and only re-encodes the guided segments that carry
 burned captions, then joins the pieces with the concat demuxer. A 60 minute film
 finishes in minutes instead of an hour, and the result is still a normal
 constant-frame-rate H.264 file.
+
+The loop is kept **in phase**. At any position `t` the frame that belongs there is
+the one at `t % loop_seconds`, and every piece starts exactly there:
+
+- a **burned** piece is decoded from the looping input and cut with
+  `trim=start=<offset>` (frame accurate at any offset),
+- a **copied** piece has to begin on a keyframe, so copy spans only ever start
+  on a whole second (the clip's GOP is `-g fps`, one second) and are copied from a
+  *rotated* view of the clip - the tail from the offset, then the head - which is
+  still one perfect loop that begins where the timeline needs it.
+
+Short films (`<= 180 s`) and films that are mostly captions keep the whole film in
+**one ffmpeg pass**: all cues are merged into a single ASS file (styles renamed per
+source, so a chapter card keeps its own title size), so there is nothing to join
+and nothing that could jump. One second of loop showing at the wrong moment reads
+as a hard cut, which is exactly what a piece restarting at `0.0` looked like.
+
+Because the concat demuxer only joins cleanly when a copied piece and a burned
+piece carry the same SPS, the loop clip is encoded with the same profile, colour
+tags, GOP and track timescale as the burned pieces, and the render checks that the
+joined length matches the sum of the pieces - a stale clip from an older version
+is reported instead of silently stretched.
 
 The pieces are assembled **video only**, and the untouched bed is muxed once at
 the end with a single AAC encode. Per-segment audio plus `-c copy` used to put an
