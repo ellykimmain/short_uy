@@ -53,7 +53,7 @@ _LAYER_GAIN = {"waves": 0.145, "rain": 0.095, "water": 0.065, "air": 0.028, "pad
 class AmbienceSpec:
     frequency: float = 888.0
     layers: tuple[str, ...] = AMBIENCE_PRESETS[DEFAULT_AMBIENCE]
-    tone_level: float = 0.35          # 0.0 = no tone, 1.0 = tone as loud as the bed
+    tone_level: float = 0.18          # 0.0 = no tone, 1.0 = subtle audible carrier
     binaural_hz: float = 6.0          # L/R offset; 4-8 Hz suits rest and sleep
     fade_in: float = 4.0
     fade_out: float = 6.0
@@ -69,7 +69,7 @@ class AmbienceSpec:
 
 def ambience_spec(
     ambience: str | None = None,
-    tone_level: float = 0.35,
+    tone_level: float = 0.18,
     binaural_hz: float | None = None,
     duration: float | None = None,
     frequency: float = 888.0,
@@ -241,7 +241,7 @@ def _tone_block(t: np.ndarray, spec: AmbienceSpec):
     if level <= 0.0:
         zeros = np.zeros(t.size, dtype=np.float32)
         return zeros, zeros.copy()
-    amp = 0.075 * level
+    amp = 0.032 * level
     half = spec.binaural_hz / 2.0
     tremble = 0.94 + 0.06 * np.sin(TWO_PI * t / 19.0 + 0.8)
     left = amp * np.sin(TWO_PI * (f - half) * t) * tremble
