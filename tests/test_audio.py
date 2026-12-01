@@ -54,13 +54,16 @@ def test_channels_differ_for_binaural_width(bed):
 
 def test_rain_dominates_over_the_pure_tone(tmp_path):
     path = tmp_path / "bed.wav"
-    make_ambient_audio(888, 4, path, spec=ambience_spec(duration=4, frequency=888, tone_level=0.35))
+    make_ambient_audio(
+        888, 4, path,
+        spec=ambience_spec(ambience="Rain + Water (reference mix)", duration=4, frequency=888, tone_level=0.35),
+    )
     params, data = _read(path)
     segment = data[2 * 48000:3 * 48000, 0] * np.hanning(48000)
     spectrum = np.abs(np.fft.rfft(segment))
     freqs = np.fft.rfftfreq(48000, 1 / 48000)
     tone_band = spectrum[(freqs > 870) & (freqs < 900)]
-    rain_band = spectrum[(freqs > 1500) & (freqs < 6000)]
+    rain_band = spectrum[(freqs > 1500) & (freqs < 3500)]
     assert tone_band.mean() < rain_band.mean() * 3, "the pure tone must sit under the rain bed"
 
 
