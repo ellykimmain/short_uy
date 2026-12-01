@@ -327,13 +327,21 @@ def _concat(ffmpeg: str, segments: list[Path], output: Path) -> None:
 
 def _mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path,
                duration: float, loudnorm: float | None) -> None:
+    # The picture can be a little shorter than the bed (every phase dissolve costs a
+    # second), and the bed's own fade-out is written for its full length - so the last
+    # moments get their own short fade instead of stopping on a non-zero sample.
+    fade = min(0.5, max(0.1, float(duration) * 0.02))
+    filters = []
+    if loudnorm is not None:
+        filters.append(_loudnorm_filter(loudnorm))
+    filters.append(f"afade=t=out:st={max(0.0, float(duration) - fade):.3f}:d={fade:.3f}")
     _run([
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
         "-i", str(video), "-i", str(audio),
         "-map", "0:v:0", "-map", "1:a:0",
         "-t", f"{float(duration):.3f}",
         "-c:v", "copy",
-        "-af", _loudnorm_filter(loudnorm) if loudnorm is not None else "anull",
+        "-af", ",".join(filters),
         "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
         "-movflags", "+faststart", str(output),
     ])

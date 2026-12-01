@@ -172,16 +172,9 @@ def stage_mux(paths: dict[str, Path]) -> None:
         raise SystemExit(f"missing {BED_ARCHIVE}: run the bed stage first")
     video_seconds = float(vid.probe(paths["video_only"], ffmpeg).get("duration") or DURATION)
     started = time.time()
-    vid._run([
-        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-        "-i", str(paths["video_only"]), "-i", str(BED_ARCHIVE),
-        "-map", "0:v:0", "-map", "1:a:0",
-        "-t", f"{video_seconds:.3f}",
-        "-c:v", "copy",
-        "-af", f"loudnorm=I={LOUDNORM}:TP=-2:LRA=11",
-        "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
-        "-movflags", "+faststart", str(paths["muxed"]),
-    ])
+    vid._mux_audio(
+        ffmpeg, paths["video_only"], BED_ARCHIVE, paths["muxed"], video_seconds, LOUDNORM,
+    )
     paths["muxed"].replace(paths["final"])
     log(f"muxed in {time.time() - started:.1f}s -> {paths['final']} "
         f"({paths['final'].stat().st_size} bytes, {video_seconds:.2f}s)")
