@@ -78,7 +78,8 @@ def test_generate_longform_without_api_key(factory):
     ]
     assert "Stage 8 · Deep Integration & Sleep" in metadata["youtube_description"]
     roles = [item["role"] for item in metadata["timeline"]]
-    assert roles and set(roles) <= {phase["key"] for phase in metadata["phases"]}
+    assert roles
+    assert set(roles) <= {phase["key"] for phase in metadata["phases"]} | {"opening"}
 
 
 def test_generate_short_still_works(factory):

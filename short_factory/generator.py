@@ -316,7 +316,7 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
                 reset_len = 12.0 if not guide_narration else min(60.0, max(20.0, duration * 0.5))
             phase_limit = float(reset_phase.end) - 1.0
             cue_len = max(4.0, min(float(duration), reset_len + 3.0, max(4.0, phase_limit)))
-            reset_caption = out / f"{slug}_caption_stage{reset_phase.number}.ass"
+            reset_caption = out / f"{slug}_caption_opening.ass"
             opening_label = "8\ub2e8\uacc4 \uc138\uc158 \u00b7 \uc548\ub0b4 \uad6c\uac04" if ko else "Eight stages \u00b7 guided opening"
             make_ass(
                 reset_text if reset_voiced else "",
@@ -325,8 +325,8 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
                 subtitle=opening_label, fonts_dir=fonts_dir,
             )
             cues.append((0.0, cue_len, reset_caption))
-            cue_roles.append(reset_phase.key)
-            covered = {reset_phase.key}
+            cue_roles.append("opening")
+            covered: set[str] = set()
 
             # the stage-7 encoding cue
             encode_start = float(encode_phase.start) + 4.0
