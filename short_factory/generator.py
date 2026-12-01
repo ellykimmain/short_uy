@@ -29,19 +29,23 @@ from .captions import make_ass, resolve_font
 from .formats import FormatSpec, get_format, resolve_duration
 from .longform import (
     ARC_EN,
-    ENCODE,
-    RESET,
+    PHASES,
+    REST,
+    SERIES_COUNT,
     build_description,
     build_phases,
     default_encode_script,
     default_reset_script,
+    next_stage,
     phase_by_key,
+    series_stage,
+    stage_label,
     timestamp,
 )
 from .presets import FREQUENCY_PRESETS, THEME_LABELS_KO, THEME_PRESETS
 from .quality import score_brief, score_longform
 from .tts import generate_tts, wav_seconds
-from .video import extract_frame, probe, render_longform, render_short
+from .video import extract_frame, probe, render_longform, render_phased_longform, render_short
 from .visuals import fallback_visual, render_loop_clip
 
 # bump when the procedural visual changes so cached loop clips are rebuilt
@@ -115,34 +119,37 @@ strong depth, controlled highlights, no text, no logo, no watermark.
                          [f"#{frequency}Hz", "#frequency", "#synchrovault", f"#{theme.lower()}"]),
         }
 
-    def _longform_brief(self, frequency, theme, duration, language, variant):
+    def _longform_brief(self, frequency, theme, duration, language, variant, stage=None):
         ko = str(language).lower().startswith("ko")
         phases = build_phases(duration, language)
+        episode = series_stage(stage)
         p = FREQUENCY_PRESETS[frequency]
-        stage_lines = "\n".join(
+        phase_lines = "\n".join(
             f"{phase.number}) {timestamp(phase.start)}-{timestamp(phase.end)} {phase.title} - {phase.short}"
             for phase in phases
         )
         prompt = f"""
-You are writing an eight-stage long-form sleep / nervous-system session for a premium YouTube channel.
-Frequency: {frequency} Hz. Angle: {p['angle']}. Theme: {theme}: {THEME_PRESETS[theme]}.
+You are writing one episode of an eight-part long-form sleep / nervous-system series for a premium
+YouTube channel. Frequency: {frequency} Hz. Angle: {p['angle']}. Theme: {theme}: {THEME_PRESETS[theme]}.
 Total length: {duration} seconds ({timestamp(duration)}). Language: {language}. Variant: {variant}.
 
-This is one protocol, not a playlist. Every stage clears the ground for the next:
+THIS EPISODE: stage {episode.index} of {SERIES_COUNT} - {episode.en_title}.
+Intent: {episode.en_intent}
+Guide rule: {episode.en_guide}
+The eight-part arc it belongs to (the other episodes carry the other steps):
 {ARC_EN}
 
-Stages (chapter cards are already burned in from these titles):
-{stage_lines}
+INSIDE THIS FILM there are only THREE phases (chapter cards are burned in from these titles):
+{phase_lines}
 
 Write:
-1) reset_script - the guided opening over stages 1-3, about 160 words (100-120 seconds spoken):
-   first let the listener notice what the body is holding, then let long exhales carry it out,
-   then let the nervous system settle. No fixing, no diagnosing, no claims.
-2) encode_script - the stage-7 cue, about 85 words (50-70 seconds spoken): imprint what the listener
-   wants as already natural, then hand the session over to sleep.
+1) reset_script - the guided opening over phase 1 (grounding), about 160 words (100-120 seconds
+   spoken): settle the room and the breath, name what this episode is about, no fixing, no diagnosing.
+2) encode_script - the soft cue as phase 3 (integration & rest) opens, about 85 words
+   (50-70 seconds spoken): let what the session did settle, then hand over to sleep.
 
-The order must be audible in the writing: awareness, then release, then reset, then clearing,
-resonance, receptivity, encoding, integration. Do not jump straight to calm.
+The order must be audible: grounding first, then the long immersion where the guide steps back,
+then rest. Do not promise an outcome and do not mention the other episodes' practices in detail.
 
 Rules:
 - Calm, second person, present tense, short sentences. Real speech, not marketing copy.
@@ -156,22 +163,25 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
         result = self.ai.generate_content(prompt)
         number = int(round(float(frequency)))
         if ko:
-            title = f"{number} Hz | 8단계 자율신경 리셋 & 행운·풍요 각인 · 깊은 수면"
+            title = (f"{episode.ko_title} · 8부작 {episode.index}/{SERIES_COUNT} "
+                     f"| {number} Hz 깊은 수면")
         else:
-            title = (f"{number} Hz · 8-Stage Nervous System Reset & Abundance Encoding "
-                     "| Deep Sleep & Luck")
+            title = (f"Stage {episode.index}/{SERIES_COUNT} · {episode.en_title} "
+                     f"| {number} Hz Deep Rest & Sleep")
         fallback = {
             "title": title,
-            "reset_script": default_reset_script(frequency, theme),
-            "encode_script": default_encode_script(frequency, theme),
+            "reset_script": default_reset_script(frequency, theme, episode),
+            "encode_script": default_encode_script(frequency, theme, episode),
             "phase_note_reset": "",
             "phase_note_encode": "",
+            "series_stage": stage_label(episode, language),
             "visual_prompt": (
                 f"Horizontal cinematic {p['visual']}, slow flowing silk-like ribbons of light over deep night shadow, "
                 "drifting fog, soft bloom, muted palette, lot of negative space, no people, no text, no logo."
             ),
             "hashtags": [f"#{int(round(float(frequency)))}Hz", "#nervoussystemreset", "#abundance",
-                         "#deepsleep", "#binaural", "#sleepsounds"],
+                         "#deepsleep", "#binaural", "#sleepsounds",
+                         f"#stage{episode.index}"],
         }
         if result:
             for key, value in fallback.items():
@@ -243,6 +253,7 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
         guide_narration=True,
         progress=None,
         format_spec: FormatSpec | None = None,
+        stage: int | str | None = None,
     ) -> dict:
         spec = format_spec or get_format(format_key)
         duration = resolve_duration(spec, duration)
@@ -250,6 +261,11 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
         slug = self._slug(frequency, theme, variant, spec)
         palette = FREQUENCY_PRESETS[frequency]["palette"]
         calm = 0.9 if spec.is_longform else 0.5
+        # a long-form film is ONE episode of the eight-part series, and it runs in
+        # three phases, each graded in its own night palette
+        episode = series_stage(stage) if spec.is_longform else None
+        phases = build_phases(duration, language) if spec.is_longform else []
+        palettes = ([phase.palette for phase in PHASES] if spec.is_longform else [palette])
         notes: dict = {"steps": []}
 
         def step(label: str, fraction: float):
@@ -258,7 +274,7 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
                 progress(fraction, label)
 
         if spec.is_longform:
-            brief = self._longform_brief(frequency, theme, duration, language, variant)
+            brief = self._longform_brief(frequency, theme, duration, language, variant, episode)
         else:
             brief = self._short_brief(frequency, theme, duration, language, variant)
 
@@ -267,7 +283,9 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
         photo = still if ai_visual else None
 
         step("motion clip", 0.16)
-        clip = self._loop_clip(palette, spec, variant, calm, photo)
+        clips = [self._loop_clip(phase_palette, spec, variant, calm, photo)
+                 for phase_palette in palettes]
+        clip = clips[0]
 
         step("ambient bed", 0.4)
         bed = out / f"{slug}_bed.wav"
@@ -287,20 +305,20 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
         duck: list[tuple[float, float]] = []
         cues: list[tuple[float, float, Path]] = []
         cue_roles: list[str] = []
-        phases = build_phases(duration, language) if spec.is_longform else []
         description = ""
+        stage_line = stage_label(episode, language) if episode else ""
         fonts_dir = resolve_font(language, self.config.fonts_dir)[1]
         language_code = "ko-KR" if str(language).lower().startswith("ko") else "en-US"
         ko = language_code.startswith("ko")
 
         step("narration", 0.52)
         if spec.is_longform:
-            reset_phase = phase_by_key(phases, RESET) or phases[0]
-            encode_phase = phase_by_key(phases, ENCODE) or phases[-1]
+            opening_phase = phases[0]
+            rest_phase = phase_by_key(phases, REST) or phases[-1]
             reset_text = brief.get("reset_script", "")
             encode_text = brief.get("encode_script", "")
 
-            # the guided opening walks stages 1-3: notice, release, reset
+            # the guided opening carries the whole grounding phase: settle, breathe
             reset_len = 0.0
             reset_voiced = False
             if use_tts and guide_narration and reset_text:
@@ -314,23 +332,23 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
                         duck.append((1.5, 1.5 + reset_len + 0.5))
             if reset_len <= 0:
                 reset_len = 12.0 if not guide_narration else min(60.0, max(20.0, duration * 0.5))
-            phase_limit = float(reset_phase.end) - 1.0
+            phase_limit = float(opening_phase.end) - 1.0
             cue_len = max(4.0, min(float(duration), reset_len + 3.0, max(4.0, phase_limit)))
-            reset_caption = out / f"{slug}_caption_opening.ass"
-            opening_label = "8\ub2e8\uacc4 \uc138\uc158 \u00b7 \uc548\ub0b4 \uad6c\uac04" if ko else "Eight stages \u00b7 guided opening"
+            reset_caption = out / f"{slug}_caption_phase{opening_phase.number}.ass"
             make_ass(
                 reset_text if reset_voiced else "",
                 cue_len, reset_caption, spec, language=language, start=1.2,
-                speech_duration=max(1.0, reset_len), title=f"{int(round(float(frequency)))} Hz",
-                subtitle=opening_label, fonts_dir=fonts_dir,
+                speech_duration=max(1.0, reset_len), title=opening_phase.title,
+                subtitle=stage_line, fonts_dir=fonts_dir,
+                title_font_size=card_title_size(opening_phase.title, spec),
             )
             cues.append((0.0, cue_len, reset_caption))
-            cue_roles.append("opening")
-            covered: set[str] = set()
+            cue_roles.append(opening_phase.key)
+            covered: set[str] = {opening_phase.key}
 
-            # the stage-7 encoding cue
-            encode_start = float(encode_phase.start) + 4.0
-            if encode_start + 10.0 < duration:
+            # the soft cue that opens the rest phase
+            rest_start = float(rest_phase.start) + 4.0
+            if rest_start + 10.0 < duration:
                 encode_len = 0.0
                 encode_voiced = False
                 if use_tts and guide_narration and encode_text:
@@ -340,29 +358,29 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
                         encode_len = wav_seconds(encode_voice)
                         if encode_len > 0:
                             encode_voiced = True
-                            voices.append((encode_voice, encode_start + 1.0))
-                            duck.append((encode_start + 1.0, encode_start + 1.0 + encode_len + 0.5))
+                            voices.append((encode_voice, rest_start + 1.0))
+                            duck.append((rest_start + 1.0, rest_start + 1.0 + encode_len + 0.5))
                 if encode_len <= 0:
                     encode_len = min(24.0, max(10.0, duration * 0.25))
-                encode_cue = max(6.0, min(duration - encode_start, encode_len + 3.0))
-                encode_caption = out / f"{slug}_caption_stage{encode_phase.number}.ass"
+                encode_cue = max(6.0, min(duration - rest_start, encode_len + 3.0))
+                encode_caption = out / f"{slug}_caption_phase{rest_phase.number}.ass"
                 make_ass(
                     encode_text if encode_voiced else "",
                     encode_cue, encode_caption, spec, language=language, start=1.0,
-                    speech_duration=max(1.0, encode_len), title=encode_phase.title,
-                    subtitle=encode_phase.short, fonts_dir=fonts_dir,
-                    title_font_size=card_title_size(encode_phase.title, spec),
+                    speech_duration=max(1.0, encode_len), title=rest_phase.title,
+                    subtitle=rest_phase.short, fonts_dir=fonts_dir,
+                    title_font_size=card_title_size(rest_phase.title, spec),
                 )
-                cues.append((encode_start, encode_cue, encode_caption))
-                cue_roles.append(encode_phase.key)
-                covered.add(encode_phase.key)
+                cues.append((rest_start, encode_cue, encode_caption))
+                cue_roles.append(rest_phase.key)
+                covered.add(rest_phase.key)
 
-            # chapter card for every remaining stage, so the protocol is visible on screen
+            # a chapter card for every phase that is not already covered
             for phase in phases:
                 if phase.key in covered or phase.length <= 0 or phase.start < cue_len:
                     continue
                 card_len = max(0.8, min(6.0, phase.length * 0.9))
-                card = out / f"{slug}_caption_stage{phase.number}.ass"
+                card = out / f"{slug}_caption_card{phase.number}.ass"
                 fade_ms = int(max(120, min(700, card_len * 1000 * 0.28)))
                 make_ass(
                     "", card_len, card, spec, language=language, start=0.0,
@@ -377,11 +395,16 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
             cues = [cue for cue, _ in paired]
             cue_roles = [role for _, role in paired]
 
-            description = build_description(
-                brief.get("title", ""), phases, float(frequency), theme,
-                brief.get("hashtags", []), language=language, duration=duration,
-                binaural_hz=float(binaural_hz), ambience=ambience.replace(" (reference mix)", "").lower(),
-            )
+            def describe(length: int) -> str:
+                return build_description(
+                    brief.get("title", ""), phases, float(frequency), theme,
+                    brief.get("hashtags", []), language=language, duration=length,
+                    binaural_hz=float(binaural_hz),
+                    ambience=ambience.replace(" (reference mix)", "").lower(),
+                    stage=episode, guided=bool(voices),
+                )
+
+            description = describe(duration)
         else:
             narration = brief.get("narration", "")
             spoken = 0.0
@@ -420,13 +443,24 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
         step("render", 0.7)
         video_path = out / f"{slug}.mp4"
         if spec.is_longform:
-            render_longform(
-                clip, audio_for_video, video_path, duration,
-                ffmpeg_bin=self.config.ffmpeg_bin, spec=spec,
-                cues=cues, fonts_dir=fonts_dir,
-                crf=max(17, min(21, self.config.crf + 1)),
-                loudnorm=-18.0,
-            )
+            boundaries = [float(phase.start) for phase in phases[1:]]
+            if len(clips) > 1 and duration >= 120:
+                render_phased_longform(
+                    clips, audio_for_video, video_path, duration,
+                    boundaries=boundaries, cues=cues,
+                    ffmpeg_bin=self.config.ffmpeg_bin, spec=spec,
+                    fonts_dir=fonts_dir,
+                    crf=max(17, min(21, self.config.crf + 1)),
+                    loudnorm=-18.0,
+                )
+            else:
+                render_longform(
+                    clip, audio_for_video, video_path, duration,
+                    ffmpeg_bin=self.config.ffmpeg_bin, spec=spec,
+                    cues=cues, fonts_dir=fonts_dir,
+                    crf=max(17, min(21, self.config.crf + 1)),
+                    loudnorm=-18.0,
+                )
         else:
             render_short(
                 clip, audio_for_video, video_path, duration,
@@ -436,6 +470,16 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
             )
 
         step("preview", 0.92)
+        # the phase dissolves shorten the picture by one fade per boundary, so the
+        # metadata and the description must carry the length the file actually has
+        if spec.is_longform:
+            try:
+                actual = float(probe(video_path, self.config.ffmpeg_bin).get("duration") or 0.0)
+            except Exception:
+                actual = 0.0
+            if actual and abs(actual - duration) > 1.0:
+                duration = int(round(actual))
+                description = describe(duration)
         try:
             preview_at = min(max(3.0, duration * 0.5), max(3.0, duration - 1.0))
             preview_path = extract_frame(video_path, preview_at, out / f"{slug}_preview.jpg",
@@ -470,6 +514,20 @@ title, reset_script, encode_script, phase_note_reset, phase_note_encode, visual_
             "duration_label": spec.duration_label(duration),
         }
         brief["visual"] = {"ai_generated": ai_visual, "still": still.name, "calm_grade": calm}
+        if episode:
+            upcoming = next_stage(episode)
+            brief["series"] = {
+                "part": episode.index,
+                "total": SERIES_COUNT,
+                "key": episode.key,
+                "title": stage_label(episode, language),
+                "intent": episode.ko_intent if ko else episode.en_intent,
+                "next": (stage_label(upcoming, language) if upcoming else None),
+            }
+            brief["visual"]["phases"] = [
+                {"key": spec_phase.key, "palette": [list(color) for color in spec_phase.palette]}
+                for spec_phase in PHASES
+            ]
         brief["timeline"] = [
             {"start": timestamp(cue[0]), "seconds": round(cue[1], 1), "role": role}
             for cue, role in zip(cues, cue_roles)

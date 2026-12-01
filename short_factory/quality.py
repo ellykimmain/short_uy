@@ -35,7 +35,7 @@ def score_brief(brief: dict, duration: int) -> dict:
 
 
 def score_longform(brief: dict, duration: int, phases: list, description: str) -> dict:
-    """Score an eight-stage long-form package (title, scripts, description, visual)."""
+    """Score a long-form package (title, scripts, description, visual, series place)."""
     import re
 
     title = str(brief.get("title", ""))
@@ -65,6 +65,9 @@ def score_longform(brief: dict, duration: int, phases: list, description: str) -
     for phase in phases or []:
         if phase.title not in desc:
             structure -= 20
+    # the film has to say which episode of the eight it is, or the series is invisible
+    if not re.search(r"(of|/)\s*8\b", desc, re.I):
+        structure -= 15
     if "HOW TO LISTEN" not in desc.upper() and "듣는 방법" not in desc:
         structure -= 15
 

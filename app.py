@@ -4,6 +4,7 @@ from short_factory.audio import AMBIENCE_PRESETS
 from short_factory.config import load_config
 from short_factory.formats import FORMATS, get_format
 from short_factory.generator import ShortFactory
+from short_factory.longform import SERIES_COUNT, stage_label
 from short_factory.presets import FREQUENCY_PRESETS, THEME_PRESETS
 
 st.set_page_config(page_title="SynchroVault Short Factory", page_icon="◈", layout="wide")
@@ -70,8 +71,15 @@ with st.sidebar:
     generate_visual = st.checkbox("AI Visual", value=True)
     use_tts = st.checkbox("AI Voice / TTS", value=True)
     if spec.is_longform:
+        stage_index = st.selectbox(
+            "Series stage", options=list(range(1, SERIES_COUNT + 1)), index=0,
+            format_func=lambda index: stage_label(index),
+            help="Each long-form film is one episode of the eight-part protocol. "
+                 "Inside the film there are three phases, each in its own night palette.",
+        )
         guide_narration = st.checkbox("Guided opening (1-2 min voice)", value=True)
     else:
+        stage_index = None
         guide_narration = True
     st.caption(
         "Without an API key the factory falls back to the local script and the procedural night visual, "
@@ -95,10 +103,11 @@ for col, label, value in [
 
 if spec.is_longform:
     st.info(
-        "Long-form renders one seamless loop clip and stream-copies it across the film, so a 30 or 60 minute "
-        "session finishes in minutes. Eight stages run awareness → release → reset → clearing → resonance → "
-        "receptivity → encoding → integration: the opening is guided, each stage gets an on-screen chapter card, "
-        "and the YouTube description is generated with the same timestamped chapters."
+        "Long-form renders one seamless loop clip per phase and stream-copies it across the film, so a 30 or "
+        "60 minute session finishes in minutes. The film runs in three phases - Opening & Grounding, Deep "
+        "Immersion, Integration & Rest - in midnight blue, warm amber and deep indigo, dissolved into each "
+        "other at 05:00 and 22:00. Each film is one episode (Stage N/8) of the eight-part series, and the "
+        "YouTube description carries the three timestamps plus the next step."
     )
 else:
     st.caption(
@@ -130,6 +139,7 @@ if st.button("GENERATE PACK", type="primary", use_container_width=True):
                 ambience=ambience,
                 tone_level=tone_level,
                 guide_narration=guide_narration,
+                stage=stage_index,
             )
             results.append(result)
         except Exception as exc:

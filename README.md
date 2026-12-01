@@ -13,7 +13,7 @@ Brief → Still (AI or procedural) → Seamless loop clip → Rain/water ambienc
 | Format | Canvas | Lengths | Notes |
 | --- | --- | --- | --- |
 | Shorts | 1080×1920 (9:16) | 15 / 30 / 45 / 60 s | hook, loop ending, full-length captions |
-| Long-form | 1920×1080 (16:9) | 10 / 30 / 60 min | eight-stage session, guided opening, timestamped chapters |
+| Long-form | 1920×1080 (16:9) | 10 / 30 / 60 min | one episode of an eight-part series, three colour-graded phases, timestamped chapters |
 
 ### Sound: ambience first, frequency underneath
 
@@ -47,36 +47,51 @@ run all night without eye strain. When the Gemini image model is available, its
 still is used as the base with a symmetric eased Ken-Burns drift plus the same
 wash, vignette and grain.
 
-### Long-form blueprint (eight stages)
+### Long-form blueprint (three phases inside, eight episodes across)
 
-A session is one protocol, not a playlist: each stage clears the ground for the
-next, and the title, the burned-in chapter cards, the guided narration and the
-YouTube description are all rendered from the same stage list.
+A film is a *session* that moves, and the channel is a numbered series: the viewer
+settles into one film and comes back for the next step.
 
-1. `00:00` **Stage 1 · Somatic Awareness** — notice what the body is holding; nothing is fixed yet.
-2. `03:00` **Stage 2 · Tension & Stress Release** — long exhales carry the old grip out.
-3. `07:00` **Stage 3 · Nervous System Reset** — sympathetic overdrive off, parasympathetic calm on.
-4. `11:00` **Stage 4 · Deep Clearing & Purification** — rinse the mental static until the space is clean.
-5. `15:00` **Stage 5 · Frequency Alignment** — the carrier and a slow theta rhythm settle into it.
-6. `19:00` **Stage 6 · Open Receptivity** — doubt and urgency set down; open without reaching.
-7. `22:00` **Stage 7 · Abundance & Luck Encoding** — what is wanted is imprinted as already natural.
-8. `26:00` **Stage 8 · Deep Integration & Sleep** — the imprint settles while the body sleeps.
+**Inside one film: three phases**, each graded in its own night palette and
+dissolved into the next over three seconds, so the colour of the picture follows
+the phase instead of running the same blue for half an hour.
 
-(Timestamps above are the 30 minute split; 60 min and 10 min follow the same
-proportions. Boundaries round to a minute from 30 min up, 30 s from 15 min, 10 s
-from 5 min, and whole seconds for a preview.) The description carries the real
-chapters, the arc line (`awareness → release → reset → clearing → resonance →
-receptivity → encoding → integration`), a "how to listen" block and a
-disclaimer — no medical claims, no promised outcomes.
+1. `00:00` **Phase 1 · Opening & Grounding** (5 min) — midnight blue, moonlight silver. Settle the room and the breath; the guide is still speaking.
+2. `05:00` **Phase 2 · Deep Immersion** (17 min) — champagne gold, warm amber. The guide steps back and the carrier and the slow rhythm take over.
+3. `22:00` **Phase 3 · Integration & Rest** (8 min) — deep indigo, violet dark. Land it and hand over to sleep.
+
+(Timestamps are the 30 minute split - 5 / 17 / 8. 60 min and 10 min follow the
+same proportions; boundaries round to a minute from 30 min up, 30 s from 15 min,
+10 s from 5 min, and whole seconds for a preview.)
+
+**Across the channel: eight episodes**, one protocol:
+
+| Stage | Episode |
+| --- | --- |
+| 1/8 | Somatic Awareness — notice what the body is holding |
+| 2/8 | Tension & Stress Release — long exhales carry the old grip out |
+| 3/8 | Nervous System Reset — alarm off, parasympathetic calm on |
+| 4/8 | Deep Clearing & Purification — rinse the mental static |
+| 5/8 | Frequency Alignment — the carrier and a slow theta rhythm settle |
+| 6/8 | Open Receptivity — doubt and urgency set down |
+| 7/8 | Abundance & Luck Encoding — what is wanted is imprinted as natural |
+| 8/8 | Deep Integration & Sleep — the imprint settles while the body sleeps |
+
+The description carries the film's three timestamps, its place in the series
+(`Stage 1 of 8 · Somatic Awareness`), the next episode (`NEXT · Stage 2/8 ...`), a
+"how to listen" block and a disclaimer — no medical claims, no promised outcomes.
+Without a voice-over (`--no-tts`) it says so instead of promising a guided opening:
+*"No voice-over in this film. Visual stage cards guide you gently; the rest is sound."*
 
 ### Why long-form renders fast - and why it does not jump
 
-Every format renders **one seamless loop clip** (6 s for Shorts, 10 s for
-long-form). Long-form repeats it with `ffmpeg -stream_loop`, **stream-copies** the
-video for un-narrated spans and only re-encodes the guided segments that carry
-burned captions, then joins the pieces with the concat demuxer. A 60 minute film
-finishes in minutes instead of an hour, and the result is still a normal
-constant-frame-rate H.264 file.
+Every format renders **one seamless loop clip per phase** (6 s for Shorts, 10 s
+for long-form), so a long film has three clips - one for each colour grade.
+Long-form repeats them with `ffmpeg -stream_loop`, **stream-copies** the video for
+un-narrated spans and only re-encodes the guided segments that carry burned
+captions and the three second dissolves between phases, then joins the pieces with
+the concat demuxer. A 60 minute film finishes in minutes instead of an hour, and
+the result is still a normal constant-frame-rate H.264 file.
 
 The loop is kept **in phase**. At any position `t` the frame that belongs there is
 the one at `t % loop_seconds`, and every piece starts exactly there:
@@ -156,7 +171,7 @@ short_uy/
 │  ├─ config.py     # env/config, ffmpeg resolution
 │  ├─ formats.py    # 9:16 and 16:9 canvas specs, durations, validation
 │  ├─ generator.py  # orchestration and metadata/description
-│  ├─ longform.py   # eight-stage protocol, guide scripts, YouTube description
+│  ├─ longform.py   # 3 phases x 8-part series, guide scripts, YouTube description
 │  ├─ presets.py    # frequency and theme identities
 │  ├─ quality.py    # short and long-form scoring
 │  ├─ tts.py        # Gemini TTS (WAV/PCM, style metadata)

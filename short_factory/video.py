@@ -339,33 +339,30 @@ def _mux_audio(ffmpeg: str, video: Path, audio: Path, output: Path,
     ])
 
 
-def render_longform(
+def _render_video_only(
     clip: Path,
-    audio: Path,
     output: Path,
     duration: float,
+    cues: list[tuple[float, float, Path | None]] | None,
     ffmpeg_bin: str = "ffmpeg",
     spec: FormatSpec | None = None,
-    cues: list[tuple[float, float, Path | None]] | None = None,
     fonts_dir: str | None = None,
     crf: int = 17,
     preset: str = "veryfast",
-    loudnorm: float | None = -18.0,
     fps: int | None = None,
     work_dir: Path | None = None,
 ) -> Path:
-    """Render a long-form film, copying the looped video for un-narrated spans.
+    """Assemble the picture of a film - no audio - from one loop clip and its cues.
 
-    ``cues`` is a list of ``(start, length, caption_file)``. Short films and
-    films that are mostly captions are rendered in **one ffmpeg pass** with all
-    cues merged into a single ASS file: nothing is split, so nothing can jump.
-    Longer films burn the caption blocks (each one continuing the loop at the
-    right phase) and stream-copy the rest, then join the pieces.
+    Short films and films that are mostly captions are rendered in **one ffmpeg
+    pass** with all cues merged into a single ASS file: nothing is split, so
+    nothing can jump. Longer films burn the caption blocks (each one continuing
+    the loop at the right phase) and stream-copy the rest, then join the pieces.
 
-    The pieces are assembled **video only** and the untouched bed is muxed once at
-    the end with a single AAC encode. Encoding audio per segment and joining with
-    ``-c copy`` put an AAC frame / priming boundary at every caption seam, which
-    was audible as a small dip; one continuous encode cannot have one.
+    ``output`` must stay silent: audio is muxed once at the very end (see
+    :func:`render_longform` and :func:`render_phased_longform`), because encoding
+    audio per segment and joining with ``-c copy`` put an AAC frame / priming
+    boundary at every caption seam, which was audible as a small dip.
     """
     ffmpeg = resolve_ffmpeg(ffmpeg_bin)
     spec = spec or get_format("longform")
@@ -380,18 +377,13 @@ def render_longform(
     ]
 
     if not cues:
-        command = [
+        _run([
             ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
             "-stream_loop", "-1", "-i", str(clip),
-            "-i", str(audio),
             "-t", f"{duration:.3f}",
-            "-map", "0:v:0", "-map", "1:a:0",
-            "-c:v", "copy",
-            "-af", _loudnorm_filter(loudnorm) if loudnorm is not None else "anull",
-            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+            "-map", "0:v:0", "-an", "-c:v", "copy",
             "-movflags", "+faststart", str(output),
-        ]
-        _run(command)
+        ])
         return output
 
     spans, single_pass = plan_timeline(cues, duration, fps)
@@ -408,13 +400,10 @@ def render_longform(
         command = [
             ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
             "-stream_loop", "-1", "-i", str(clip),
-            "-i", str(audio),
             "-t", f"{duration:.3f}",
-            "-map", "0:v:0", "-map", "1:a:0",
+            "-map", "0:v:0", "-an",
             "-vf", ass_filter(merged, fonts_dir),
             *_video_encode_args(crf, preset, fps), "-r", str(fps),
-            "-af", _loudnorm_filter(loudnorm) if loudnorm is not None else "anull",
-            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
             "-movflags", "+faststart", str(output),
         ]
         _run(command)
@@ -457,13 +446,206 @@ def render_longform(
                 "settings (a loop clip cached by an older version?), so the concat demuxer "
                 "cannot join them. Delete the cached clip in outputs/clips and render again."
             )
-        muxed = work / "muxed.mp4"
-        _mux_audio(ffmpeg, joined, audio, muxed, duration, loudnorm)
-        muxed.replace(output)
+        joined.replace(output)
         return output
     finally:
         for segment in segments:
             segment.unlink(missing_ok=True)
+        _cleanup(work)
+
+
+def render_longform(
+    clip: Path,
+    audio: Path,
+    output: Path,
+    duration: float,
+    ffmpeg_bin: str = "ffmpeg",
+    spec: FormatSpec | None = None,
+    cues: list[tuple[float, float, Path | None]] | None = None,
+    fonts_dir: str | None = None,
+    crf: int = 17,
+    preset: str = "veryfast",
+    loudnorm: float | None = -18.0,
+    fps: int | None = None,
+    work_dir: Path | None = None,
+) -> Path:
+    """Render a long-form film from one loop clip, copying the video where silent.
+
+    The picture is assembled **video only** (:func:`_render_video_only`) and the
+    untouched bed is muxed once at the end with a single AAC encode.
+    """
+    ffmpeg = resolve_ffmpeg(ffmpeg_bin)
+    output = Path(output)
+    video_only = output.parent / f".{output.stem}_video.mp4"
+    _render_video_only(
+        clip, video_only, duration, cues,
+        ffmpeg_bin=ffmpeg_bin, spec=spec, fonts_dir=fonts_dir,
+        crf=crf, preset=preset, fps=fps, work_dir=work_dir,
+    )
+    try:
+        _mux_audio(ffmpeg, video_only, audio, output, duration, loudnorm)
+    finally:
+        video_only.unlink(missing_ok=True)
+    return output
+
+
+def _copy_range(ffmpeg: str, source: Path, output: Path, start: float, end: float) -> Path:
+    """Stream-copy ``[start, end)`` of ``source`` (both edges on whole seconds)."""
+    _run([
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+        "-ss", f"{max(0.0, start):.3f}", "-to", f"{max(0.0, end):.3f}",
+        "-i", str(source), "-map", "0:v:0", "-an", "-c:v", "copy",
+        "-movflags", "+faststart", str(output),
+    ])
+    return output
+
+
+def _crossfade(
+    ffmpeg: str,
+    first: Path,
+    second: Path,
+    output: Path,
+    start: float,
+    fade: float,
+    fps: int,
+    crf: int,
+    preset: str,
+) -> Path:
+    """Blend the ``fade`` seconds at ``start`` of ``first`` into the head of ``second``."""
+    _run([
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+        "-ss", f"{max(0.0, start):.3f}", "-t", f"{fade:.3f}", "-i", str(first),
+        "-t", f"{fade:.3f}", "-i", str(second),
+        "-filter_complex",
+        f"[0:v]setpts=PTS-STARTPTS[a];[1:v]setpts=PTS-STARTPTS[b];"
+        f"[a][b]xfade=transition=fade:duration={fade:.3f}:offset=0,format=yuv420p[v]",
+        "-map", "[v]", "-an",
+        *_video_encode_args(crf, preset, fps), "-r", str(fps),
+        "-movflags", "+faststart", str(output),
+    ])
+    return output
+
+
+def render_phased_longform(
+    clips: list[Path],
+    audio: Path,
+    output: Path,
+    duration: float,
+    boundaries: list[float] | None = None,
+    cues: list[tuple[float, float, Path | None]] | None = None,
+    ffmpeg_bin: str = "ffmpeg",
+    spec: FormatSpec | None = None,
+    fonts_dir: str | None = None,
+    crf: int = 17,
+    preset: str = "veryfast",
+    loudnorm: float | None = -18.0,
+    fps: int | None = None,
+    work_dir: Path | None = None,
+    fade: float = 3.0,
+) -> Path:
+    """Render a film whose phases each get their own loop clip, fading between them.
+
+    The colour of the picture is part of the structure: the grounding phase is
+    midnight blue, the immersion phase warm amber, the rest phase deep indigo. Each
+    phase is rendered from its own seamless clip with the same span planner, and the
+    two are joined through a ``fade`` second ``xfade`` so the change of colour reads
+    as a slow dissolve instead of a cut.
+
+    Only the ``fade`` second transitions are re-encoded; every long stretch is a
+    stream copy, and the audio is muxed once at the end from the untouched bed.
+    """
+    ffmpeg = resolve_ffmpeg(ffmpeg_bin)
+    spec = spec or get_format("longform")
+    fps = int(fps or spec.fps)
+    total = float(duration)
+    output = Path(output)
+    clips = [Path(clip) for clip in clips]
+    edges = [0.0] + [float(b) for b in (boundaries or [])] + [total]
+    region_lengths = [edges[i + 1] - edges[i] for i in range(len(edges) - 1)]
+    if len(clips) != len(region_lengths):
+        raise ValueError(
+            f"{len(clips)} clips for {len(region_lengths)} phases: pass one clip per phase"
+        )
+    if any(length <= 0 for length in region_lengths):
+        raise ValueError(f"phase boundaries must be increasing: {edges}")
+
+    cues = [
+        (float(cue[0]), float(cue[1]), cue[2])
+        for cue in (cues or [])
+        if cue[1] > 0 and cue[0] < total
+    ]
+    # a fade needs material on both sides and whole-second edges (the clips have a
+    # one second GOP, so only whole-second cuts land on a keyframe)
+    fade = float(fade)
+    if fade < 1.0 or len(clips) < 2 or min(region_lengths) <= 2.0 * fade:
+        fade = 0.0
+
+    work = Path(work_dir or output.parent / f"{output.stem}_parts")
+    work.mkdir(parents=True, exist_ok=True)
+    regions: list[Path] = []
+    try:
+        for index, (start, length) in enumerate(zip(edges[:-1], region_lengths)):
+            local_cues = [
+                (max(0.0, cue_start - start), min(cue_len, start + cue_len - max(start, cue_start)), cue_file)
+                for cue_start, cue_len, cue_file in cues
+                if cue_start < start + length and start < cue_start + cue_len
+            ]
+            region = work / f"region_{index:02d}.mp4"
+            _render_video_only(
+                clips[index], region, length, local_cues,
+                ffmpeg_bin=ffmpeg_bin, spec=spec, fonts_dir=fonts_dir,
+                crf=crf, preset=preset, fps=fps, work_dir=work / f"parts_{index:02d}",
+            )
+            regions.append(region)
+
+        pieces: list[Path] = []
+        expected = 0.0
+        for index, region in enumerate(regions):
+            length = region_lengths[index]
+            head = fade if index > 0 else 0.0
+            tail = fade if index < len(regions) - 1 else 0.0
+            if length - head - tail <= 0:
+                raise ValueError(f"phase {index + 1} is too short to fade ({length:.1f}s)")
+            if tail > 0 and head > 0:
+                body = work / f"body_{index:02d}.mp4"
+                _copy_range(ffmpeg, region, body, head, length - tail)
+            elif head > 0:
+                body = work / f"body_{index:02d}.mp4"
+                _copy_range(ffmpeg, region, body, head, length)
+            elif tail > 0:
+                body = work / f"body_{index:02d}.mp4"
+                _copy_range(ffmpeg, region, body, 0.0, length - tail)
+            else:
+                body = region
+            pieces.append(body)
+            expected += length - head - tail
+            if tail > 0:
+                blend = work / f"fade_{index:02d}.mp4"
+                _crossfade(ffmpeg, region, regions[index + 1], blend,
+                           start=length - tail, fade=tail, fps=fps, crf=crf, preset=preset)
+                pieces.append(blend)
+                expected += tail
+
+        joined = work / "joined.mp4"
+        if len(pieces) == 1:
+            pieces[0].replace(joined)
+        else:
+            _concat(ffmpeg, pieces, joined)
+        measured = float(probe(joined, ffmpeg_bin).get("duration") or 0.0)
+        if measured and abs(measured - expected) > max(0.35, 2.0 / fps):
+            raise RuntimeError(
+                f"phased film is {measured:.2f}s but its pieces add up to {expected:.2f}s: "
+                "the phase clips and the re-encoded pieces were not encoded with the same "
+                "settings, so the concat demuxer cannot join them."
+            )
+        keep = measured or expected
+        _mux_audio(ffmpeg, joined, audio, output, keep, loudnorm)
+        return output
+    finally:
+        for leftover in work.glob("*.mp4"):
+            leftover.unlink(missing_ok=True)
+        for sub in work.glob("parts_*"):
+            _cleanup(sub)
         _cleanup(work)
 
 
