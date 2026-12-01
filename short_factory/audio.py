@@ -46,7 +46,7 @@ AMBIENCE_PRESETS: dict[str, tuple[str, ...]] = {
 DEFAULT_AMBIENCE = "Ocean waves (deep sleep)"
 
 # Per-layer peak gains, tuned so the bed lands near -19 dBFS RMS before mastering.
-_LAYER_GAIN = {"waves": 0.118, "rain": 0.095, "water": 0.065, "air": 0.025, "pad": 0.042}
+_LAYER_GAIN = {"waves": 0.145, "rain": 0.095, "water": 0.065, "air": 0.025, "pad": 0.042}
 
 
 @dataclass(frozen=True)
@@ -162,24 +162,35 @@ def _bed_block(t: np.ndarray, spec: AmbienceSpec, rng: np.random.Generator):
         db = _shaped_noise(n, sr, rng, "waves_deep")
         wa = _shaped_noise(n, sr, rng, "waves_wash")
         wb = _shaped_noise(n, sr, rng, "waves_wash")
+        wc = _shaped_noise(n, sr, rng, "water")
 
-        # Gentle lapping shore cycle (~5.2s soft wave + ~13s slow tide)
-        cycle_l = 0.5 - 0.5 * np.cos(TWO_PI * t / 5.2 + 0.3)
-        cycle_r = 0.5 - 0.5 * np.cos(TWO_PI * (t - 0.25) / 5.2 + 0.3)
-        tide = 0.82 + 0.18 * np.sin(TWO_PI * t / 13.0 + 1.1)
+        # Multi-rhythm ocean surf using non-harmonic periods so waves never feel repetitive:
+        # 1) Small lapping ripples (~4.3s + 6.7s)
+        r1_l = 0.5 - 0.5 * np.cos(TWO_PI * t / 4.3 + 0.2)
+        r1_r = 0.5 - 0.5 * np.cos(TWO_PI * (t - 0.30) / 4.3 + 0.2)
+        r2_l = 0.5 - 0.5 * np.cos(TWO_PI * t / 6.7 + 1.9)
+        r2_r = 0.5 - 0.5 * np.cos(TWO_PI * (t + 0.25) / 6.7 + 1.9)
 
-        deep_env_l = (0.38 + 0.62 * (cycle_l ** 1.4)) * tide
-        deep_env_r = (0.38 + 0.62 * (cycle_r ** 1.4)) * tide
-        wash_env_l = (0.15 + 0.85 * (cycle_l ** 2.2)) * tide
-        wash_env_r = (0.15 + 0.85 * (cycle_r ** 2.2)) * tide
+        # 2) Occasional fuller shore wash (~11.3s, sharper crest & long gentle fade)
+        big_l = (0.5 - 0.5 * np.cos(TWO_PI * t / 11.3 + 0.8)) ** 2.6
+        big_r = (0.5 - 0.5 * np.cos(TWO_PI * (t - 0.45) / 11.3 + 0.8)) ** 2.6
 
-        deep_l = 0.82 * da + 0.32 * db
-        deep_r = 0.32 * da + 0.82 * db
-        wash_l = 0.86 * wa + 0.28 * wb
-        wash_r = 0.28 * wa + 0.86 * wb
+        # 3) Slow distant tide swell (~19.7s) + subtle L/R drift (~23s)
+        tide = 0.78 + 0.22 * np.sin(TWO_PI * t / 19.7 + 1.1)
+        pan_drift = 0.12 * np.sin(TWO_PI * t / 23.0 + 0.5)
 
-        left += _LAYER_GAIN["waves"] * (0.50 * deep_l * deep_env_l + 0.62 * wash_l * wash_env_l)
-        right += _LAYER_GAIN["waves"] * (0.50 * deep_r * deep_env_r + 0.62 * wash_r * wash_env_r)
+        deep_env_l = (0.35 + 0.45 * (r2_l ** 1.3) + 0.25 * big_l) * tide * (1.0 - pan_drift)
+        deep_env_r = (0.35 + 0.45 * (r2_r ** 1.3) + 0.25 * big_r) * tide * (1.0 + pan_drift)
+        wash_env_l = (0.10 + 0.42 * (r1_l ** 2.0) + 0.58 * big_l) * tide * (1.0 - pan_drift)
+        wash_env_r = (0.10 + 0.42 * (r1_r ** 2.0) + 0.58 * big_r) * tide * (1.0 + pan_drift)
+
+        deep_l = 0.80 * da + 0.34 * db
+        deep_r = 0.34 * da + 0.80 * db
+        wash_l = 0.74 * wa + 0.26 * wb + 0.22 * wc
+        wash_r = 0.26 * wa + 0.74 * wb + 0.22 * wc
+
+        left += _LAYER_GAIN["waves"] * (0.46 * deep_l * deep_env_l + 0.64 * wash_l * wash_env_l)
+        right += _LAYER_GAIN["waves"] * (0.46 * deep_r * deep_env_r + 0.64 * wash_r * wash_env_r)
 
     if "rain" in layers:
         a = _shaped_noise(n, sr, rng, "rain")
