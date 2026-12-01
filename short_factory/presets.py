@@ -43,3 +43,11 @@ THEME_PRESETS = {
     "Sleep": "calm, nighttime, slow breathing, deep rest",
     "Meditation": "stillness, awareness, inner focus",
 }
+
+THEME_LABELS_KO = {
+    "Abundance": "풍요",
+    "Healing": "회복",
+    "Manifestation": "의도",
+    "Sleep": "수면",
+    "Meditation": "명상",
+}

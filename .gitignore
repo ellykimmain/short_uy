@@ -1,0 +1,15 @@
+# Rendered output
+outputs/
+*.mp4
+*.wav
+*.part.mp4
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# OS
+.DS_Store
